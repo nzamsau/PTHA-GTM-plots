@@ -12,7 +12,7 @@
 # Create logs/ BEFORE submitting (SLURM opens the log files # before this script runs):
 #     cd /PATH/TO/GTMplots_v13 && mkdir -p logs && sbatch GTMplots_v13.slurm
 
-# IMPORTANT: Adapt all the above to Leonardo or Mercalli ... be aware that there is another script to make chunks of POIS, 
+# IMPORTANT: Adapt all the above to Leonardo or Mercalli ... be aware that there is another script (not shared yet) to make chunks of POIS, 
 # but let's start by validating this pipeline, and reducing decimals in each csv (not included in these scripts)
 # 
 set -euo pipefail
