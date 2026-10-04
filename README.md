@@ -1,6 +1,6 @@
 # PTHA-GTM-plots
 Scripts for aggregating data and plotting.
-GTMplots_v13.py -VRESION 1.3.0 29-09-2026
+GTMplots_v13.py -Vers 1.3.0 29-09-2026
 
 Simplified tsunami hazard-curve summation, curve plotting and map plotting.
 
