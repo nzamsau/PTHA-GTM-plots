@@ -1,0 +1,43 @@
+GTMplots_v13 -- how to run
+==========================
+All settings (models, POI file, output folder, colormap, ticks) are in the
+YAML. The command line only selects which stages run:
+    1 summation  ->  2 curves  ->  3-4 maps + comparison maps
+
+Stages 2-4 read <output.directory>/summed_curves/, so --skip-summation only
+works after a summation run that used the SAME output.directory.
+
+Colormap: set plotting.maps.height_colormap to imola or roma (needs cmcrameri).
+To keep imola and roma results side by side, use two YAML copies with
+different output.directory values; otherwise the second run overwrites maps.
+
+
+(a) LAPTOP  (paths in config_v13.yaml point to the laptop's Dropbox)
+-------------------------------------------------------------------
+# Full run: summation + curves + maps
+python3 GTMplots_v13.py --config config_v13.yaml
+
+# Summation only
+python3 GTMplots_v13.py --config config_v13.yaml --skip-curves --skip-maps
+
+# Reuse existing summed curves; curves + maps
+python3 GTMplots_v13.py --config config_v13.yaml --skip-summation
+
+# Reuse existing summed curves; maps only (e.g. after changing colormap)
+python3 GTMplots_v13.py --config config_v13.yaml --skip-summation --skip-curves
+
+
+(b) HPC  (SLURM)
+----------------
+1. Copy config_v13.yaml to config_v13_hpc.yaml and change models,
+   poi_coordinates and output.directory to cluster paths.
+2. In GTMplots_v13.slurm set WORKDIR, CONFIG and MODE:
+       SUM_ONLY      = --skip-curves --skip-maps
+       PLOT_ONLY     = --skip-summation
+       SUM_AND_PLOT  = all stages
+3. Submit from WORKDIR (logs/ must exist first):
+       cd /PATH/TO/GTMplots_v13
+       mkdir -p logs
+       sbatch GTMplots_v13.slurm
+4. Check: logs/GTMplots_v13_<jobid>.out (includes "Maximum resident set
+   size" from /usr/bin/time -v, useful to tune --mem).
