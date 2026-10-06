@@ -30,3 +30,9 @@ Workflow
    - Non-GL and GL are always kept separate.
    - Three model panels use a common color scale for each metric.
 
+# Valentina
+```
+sbatch --export=ALL,MODE=BUILD_INDEX GTMplots_v13.slurm
+sbatch --array=0-199 --mem=4G --time=02:00:00 --export=ALL,MODE=SUM_CHUNK,NCHUNKS=200 GTMplots_v13.slurm
+sbatch --export=ALL,MODE=MERGE_SUMMARIES GTMplots_v13.slurm
+```

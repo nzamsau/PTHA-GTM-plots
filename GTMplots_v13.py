@@ -47,13 +47,14 @@ explicitly; other Crameri names (e.g. batlow) work if cmcrameri is installed.
 
 POI coordinate CSV
 ------------------
-Headerless, positional columns:
+Headerless, positional columns (comma-, tab- or space-separated):
     col 0 = longitude, col 1 = latitude, col 2 = POI id, col 3 = ignored
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from pathlib import Path
 from collections import defaultdict
@@ -175,42 +176,81 @@ def parse_model_dirs(items: list[str]) -> dict[str, Path]:
 
 
 def find_csvs(model_dir: Path) -> list[Path]:
-    """Find raw CSVs recursively, excluding our generated summed files."""
-    return sorted(
-        p for p in model_dir.rglob("*.csv")
-        if "_summed_hc" not in p.name
-    )
+    """Find raw all_hc_*.csv files recursively (following symlinks), excluding our generated summed files."""
+    found = []
+    for root, _dirs, names in os.walk(model_dir, followlinks=True):
+        found.extend(
+            Path(root) / n for n in names
+            if n.startswith("all_hc_") and n.endswith(".csv") and "_summed_hc" not in n
+        )
+    return sorted(found)
 
 
-def get_poi(df: pd.DataFrame, path: Path, allowed_pois=None) -> str:
+_POI_DELIMS = "_-. "
+
+
+def match_poi(stem: str, allowed_pois=None) -> str | None:
     """
-    Return the POI identifier used for aggregation.
+    Match a file stem to a POI from the authoritative list, using the name only.
 
-    Priority:
-      1) an explicit POI field in the source CSV;
-      2) an exact filename/stem match against the authoritative POI list;
-      3) a filename substring match against that POI list (longest match wins).
-
-    The coordinate/POI CSV is authoritative when supplied, so subduction names
-    are never used as POI identifiers merely because they appear in a path.
+    The POI must be an exact stem, or a part of it that starts and ends at the
+    stem edges or at one of _ - . (space), so 'id1084' never matches
+    'id10844'. The longest match wins. Cost is independent of the POI count.
     """
-    for col in ("poi", "POI", "Poi", "ID", "id"):
-        if col in df.columns and len(df):
-            value = normalize_poi(df[col].iloc[0])
-            # If the source explicitly declares a POI, trust that field.
-            # Never replace a non-selected POI with a subduction/path name.
-            return value if value and (allowed_pois is None or value in allowed_pois) else None
+    stem = stem.replace("_summed_hc", "")
+    if allowed_pois is None:
+        return stem
+    if stem in allowed_pois:
+        return stem
+    n = len(stem)
+    starts = [0] + [i for i in range(1, n) if stem[i - 1] in _POI_DELIMS]
+    ends = [j for j in range(1, n) if stem[j] in _POI_DELIMS] + [n]
+    best = None
+    for i in starts:
+        for j in ends:
+            if j > i and (best is None or j - i > len(best)) and stem[i:j] in allowed_pois:
+                best = stem[i:j]
+    return best
 
-    stem = path.stem.replace("_summed_hc", "")
-    if allowed_pois:
-        if stem in allowed_pois:
-            return stem
-        matches = [poi for poi in allowed_pois if poi and poi in stem]
-        if matches:
-            return max(matches, key=len)
-        return None
 
-    return stem
+def build_file_index(model_dir: Path, allowed_pois=None) -> dict[str, list[Path]]:
+    """Group raw CSVs by POI from file names only (no file is opened)."""
+    files = find_csvs(model_dir)
+    if not files:
+        raise FileNotFoundError(f"No raw CSV files found in {model_dir}")
+    grouped: dict[str, list[Path]] = defaultdict(list)
+    for path in files:
+        poi = match_poi(path.stem, allowed_pois)
+        if poi is not None:
+            grouped[poi].append(path)
+    return grouped
+
+
+def file_index_path(output_dir: Path, model: str) -> Path:
+    return output_dir / "file_index" / f"{safe_name(model)}_file_index.csv"
+
+
+def write_file_index(model: str, model_dir: Path, output_dir: Path, allowed_pois=None) -> None:
+    grouped = build_file_index(model_dir, allowed_pois)
+    if not grouped:
+        raise RuntimeError(f"No CSVs in {model_dir} match the selected POIs")
+    path = file_index_path(output_dir, model)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [(poi, str(p)) for poi, ps in sorted(grouped.items()) for p in ps]
+    pd.DataFrame(rows, columns=["poi", "path"]).to_csv(path, index=False)
+    print(f"[INDEX] {model}: {len(grouped)} POIs, {len(rows)} files -> {path}")
+
+
+def read_file_index(model: str, output_dir: Path, allowed_pois=None) -> dict[str, list[Path]]:
+    path = file_index_path(output_dir, model)
+    if not path.exists():
+        raise SystemExit(f"File index not found: {path}. Run once with --build-index first.")
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    grouped: dict[str, list[Path]] = defaultdict(list)
+    for poi, p in zip(df["poi"], df["path"]):
+        if allowed_pois is None or poi in allowed_pois:
+            grouped[poi].append(Path(p))
+    return grouped
 
 def numeric_series(df: pd.DataFrame, column: str) -> pd.Series:
     return pd.to_numeric(df[column], errors="coerce")
@@ -245,85 +285,99 @@ def numeric_series(df: pd.DataFrame, column: str) -> pd.Series:
 # -----------------------------------------------------------------------------
 # =============================================================================
 
-def validate_columns(df: pd.DataFrame, path: Path) -> list[str]:
-    missing = [c for c in ALL_COLUMNS if c not in df.columns]
-    if missing:
-        print(
-            f"[WARN] {path.name}: missing {len(missing)} expected columns; "
-            f"those columns will not be summed."
-        )
-    return missing
+_ALL_COLUMNS_SET = set(ALL_COLUMNS)
+_SUMMARY_COLUMNS = ["model", "poi", "n_files_used", "output_file"]
 
 
-def sum_model(model: str, model_dir: Path, output_dir: Path, allowed_pois=None) -> pd.DataFrame:
-    """Sum all source/subduction files into ONE hazard curve per POI."""
-    files = find_csvs(model_dir)
-    if not files:
-        raise FileNotFoundError(f"No raw CSV files found in {model_dir}")
-
-    grouped: dict[str, list[Path]] = defaultdict(list)
-
-    for path in files:
+def sum_poi(model: str, poi: str, paths: list[Path], model_out: Path) -> dict | None:
+    """Sum all source/subduction files of one POI into <POI>_summed_hc.csv."""
+    frames = []; used = []
+    for path in paths:
         try:
-            header = pd.read_csv(path, nrows=0)
-            if X_COLUMN not in header.columns:
+            df = pd.read_csv(path, usecols=lambda c: c in _ALL_COLUMNS_SET)
+            if X_COLUMN not in df.columns:
                 print(f"[SKIP] {path.name}: no {X_COLUMN}")
                 continue
-            poi_cols = [c for c in ["poi", "POI", "Poi", "ID", "id"] if c in header.columns]
-            df0 = pd.read_csv(path, usecols=poi_cols) if poi_cols else pd.DataFrame()
-            poi = get_poi(df0, path, allowed_pois=allowed_pois)
-            if poi is None:
-                continue
-            grouped[poi].append(path)
+            df = df.apply(pd.to_numeric, errors="coerce")
+            frames.append(df); used.append(path)
         except Exception as exc:
-            print(f"[WARN] cannot inspect {path}: {exc}")
+            print(f"[WARN] {model}/{poi}: skipped {path.name}: {exc}")
+    if not frames:
+        return None
+    x_ref = frames[0][X_COLUMN].reset_index(drop=True)
+    for df in frames[1:]:
+        x = df[X_COLUMN].reset_index(drop=True)
+        if len(x) != len(x_ref) or not np.allclose(x_ref.to_numpy(float), x.to_numpy(float), equal_nan=True):
+            print(f"[SKIP] {model}/{poi}: MIH threshold mismatch")
+            return None
+    out = pd.DataFrame({X_COLUMN: x_ref})
+    for col in ALL_COLUMNS[1:]:
+        values = [df[col].fillna(0.0) for df in frames if col in df.columns]
+        out[col] = sum(values) if values else np.nan
+    out.insert(0, "poi", poi)
+    out_file = model_out / f"{safe_name(poi)}_summed_hc.csv"
+    out.to_csv(out_file, index=False)
+    print(f"[SUM] {model} | POI={poi} | {len(used)} source/subduction files -> {out_file.name}")
+    return {"model": model, "poi": poi, "n_files_used": len(used), "output_file": str(out_file)}
 
+
+def sum_model(model: str, model_dir: Path, output_dir: Path, allowed_pois=None,
+              chunk: int | None = None, nchunks: int | None = None,
+              use_index: bool = False) -> pd.DataFrame:
+    """Sum all source/subduction files into ONE hazard curve per POI.
+
+    With chunk/nchunks, only POIs sorted[chunk::nchunks] are processed (job arrays).
+    """
+    if use_index:
+        grouped = read_file_index(model, output_dir, allowed_pois)
+    else:
+        grouped = build_file_index(model_dir, allowed_pois)
     if not grouped:
         raise RuntimeError(f"No usable CSVs found for {model} among the selected POIs")
 
+    pois = sorted(grouped)
+    if chunk is not None:
+        pois = pois[chunk::nchunks]
+        print(f"[CHUNK] {chunk}/{nchunks}: {len(pois)} of {len(grouped)} POIs")
+
     model_out = output_dir / "summed_curves" / safe_name(model)
     model_out.mkdir(parents=True, exist_ok=True)
+
     summary_rows = []
+    for poi in pois:
+        row = sum_poi(model, poi, grouped[poi], model_out)
+        if row is not None:
+            summary_rows.append(row)
 
-    for poi, paths in sorted(grouped.items()):
-        frames=[]; used=[]
-        for path in paths:
-            try:
-                header=pd.read_csv(path,nrows=0)
-                available=[c for c in ALL_COLUMNS if c in header.columns]
-                if X_COLUMN not in available: continue
-                df=pd.read_csv(path,usecols=available)
-                for c in available: df[c]=pd.to_numeric(df[c],errors="coerce")
-                frames.append(df); used.append(path)
-            except Exception as exc:
-                print(f"[WARN] {model}/{poi}: skipped {path.name}: {exc}")
-        if not frames: continue
-        x_ref=frames[0][X_COLUMN].reset_index(drop=True)
-        mismatch=False
-        for df in frames[1:]:
-            x=df[X_COLUMN].reset_index(drop=True)
-            if len(x)!=len(x_ref) or not np.allclose(x_ref.to_numpy(float),x.to_numpy(float),equal_nan=True):
-                mismatch=True; break
-        if mismatch:
-            print(f"[SKIP] {model}/{poi}: MIH threshold mismatch")
-            continue
-        out=pd.DataFrame({X_COLUMN:x_ref})
-        for col in ALL_COLUMNS[1:]:
-            values=[df[col].fillna(0.0) for df in frames if col in df.columns]
-            out[col]=sum(values) if values else np.nan
-        out.insert(0,"poi",poi)
-        out_file=model_out/f"{safe_name(poi)}_summed_hc.csv"
-        out.to_csv(out_file,index=False)
-        summary_rows.append({"model":model,"poi":poi,"n_files_used":len(used),"output_file":str(out_file)})
-        print(f"[SUM] {model} | POI={poi} | {len(used)} source/subduction files -> {out_file.name}")
-
-    summary=pd.DataFrame(summary_rows)
-    summary.to_csv(output_dir/"summed_curves"/f"{safe_name(model)}_summation_summary.csv",index=False)
+    summary = pd.DataFrame(summary_rows, columns=_SUMMARY_COLUMNS)
+    suffix = "" if chunk is None else f"_chunk{chunk:04d}"
+    summary.to_csv(output_dir / "summed_curves" / f"{safe_name(model)}_summation_summary{suffix}.csv", index=False)
     return summary
 
-def run_summation(models: dict[str, Path], outdir: Path, allowed_pois=None) -> None:
+
+def run_summation(models: dict[str, Path], outdir: Path, allowed_pois=None,
+                  chunk: int | None = None, nchunks: int | None = None,
+                  build_index: bool = False) -> None:
     for model, model_dir in models.items():
-        sum_model(model, model_dir, outdir, allowed_pois=allowed_pois)
+        if build_index:
+            write_file_index(model, model_dir, outdir, allowed_pois)
+        else:
+            sum_model(model, model_dir, outdir, allowed_pois=allowed_pois,
+                      chunk=chunk, nchunks=nchunks, use_index=chunk is not None)
+
+
+def merge_summaries(models: dict[str, Path], outdir: Path) -> None:
+    """Concatenate per-chunk summation summaries into one file per model."""
+    sdir = outdir / "summed_curves"
+    for model in models:
+        parts = sorted(sdir.glob(f"{safe_name(model)}_summation_summary_chunk*.csv"))
+        if not parts:
+            print(f"[WARN] {model}: no chunk summaries found in {sdir}")
+            continue
+        merged = pd.concat([pd.read_csv(p) for p in parts], ignore_index=True).sort_values("poi")
+        target = sdir / f"{safe_name(model)}_summation_summary.csv"
+        merged.to_csv(target, index=False)
+        print(f"[MERGE] {model}: {len(parts)} chunks, {len(merged)} POIs -> {target}")
 
 
 # =============================================================================
@@ -575,7 +629,11 @@ def load_coordinates(path, poi_column="POI", lat_column="lat", lon_column="lon")
     station/country names, etc. are all handled without special rules.
     """
     import pandas as pd
-    df = pd.read_csv(path, header=None)
+    from io import StringIO
+    # Comma, tab or any whitespace separator; strip lines so leading blanks don't create an empty column.
+    with open(path, encoding="utf-8-sig") as fh:
+        text = "\n".join(line.strip() for line in fh if line.strip())
+    df = pd.read_csv(StringIO(text), header=None, sep=r"[,\s]+", engine="python")
     if df.shape[1] < 3:
         raise ValueError(
             f"Coordinate CSV must contain at least 3 columns (lon, lat, POI). "
@@ -1687,7 +1745,37 @@ def main():
         help="Skip all maps.",
     )
 
+    parser.add_argument(
+        "--build-index",
+        action="store_true",
+        help="Scan model folders once, write the POI->file index, and exit.",
+    )
+
+    parser.add_argument(
+        "--chunk", type=int, default=None,
+        help="Summation only: process POIs sorted[chunk::nchunks] (job arrays; needs --build-index first).",
+    )
+
+    parser.add_argument(
+        "--nchunks", type=int, default=None,
+        help="Total number of chunks used with --chunk.",
+    )
+
+    parser.add_argument(
+        "--merge-summaries",
+        action="store_true",
+        help="Merge per-chunk summation summaries and exit.",
+    )
+
     args = parser.parse_args()
+
+    if (args.chunk is None) != (args.nchunks is None):
+        raise SystemExit("--chunk and --nchunks must be given together.")
+    if args.chunk is not None:
+        if not 0 <= args.chunk < args.nchunks:
+            raise SystemExit("--chunk must satisfy 0 <= chunk < nchunks.")
+        if not (args.skip_curves and args.skip_maps):
+            raise SystemExit("--chunk applies to summation only; add --skip-curves --skip-maps.")
 
     cfg = load_yaml_config(args.config)
     validate_yaml_config(cfg)
@@ -1783,9 +1871,19 @@ def main():
     print()
 
     # 1. SUM
+    if args.build_index:
+        run_summation(models, outdir, allowed_pois=allowed_pois, build_index=True)
+        return
+    if args.merge_summaries:
+        merge_summaries(models, outdir)
+        return
+
     if not args.skip_summation:
         print("========== 1. SUMMATION ==========")
-        run_summation(models, outdir, allowed_pois=allowed_pois)
+        run_summation(
+            models, outdir, allowed_pois=allowed_pois,
+            chunk=args.chunk, nchunks=args.nchunks,
+        )
     else:
         print("========== 1. SUMMATION: SKIPPED ==========")
         print(f"Using existing: {outdir / 'summed_curves'}")

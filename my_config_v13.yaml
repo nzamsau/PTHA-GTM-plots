@@ -1,0 +1,74 @@
+# config_v13.yaml  -- used by: python3 GTMplots_v13.py --config config_v13.yaml
+# Keys marked "(not read by v13)" are kept for reference only.
+
+models:
+  PTHA: "/leonardo_scratch/large/userexternal/vmagni00"
+
+# The ONLY POI file the script reads (headerless: lon, lat, POI, extra)
+poi_coordinates: "/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots/POI_lon_lat_ID_noDARTS.txt"
+
+output:
+  directory: "/leonardo_scratch/fast/DTGEO_T1_2/GTM_PTHA_out"
+
+hazard:
+  thresholds_m: [1, 3, 5, 10]
+  arp_years: [100, 500, 1000]
+  exposure_period_years: 50
+
+processing:
+  families: [rate, variable_mu]
+  green_law:            # applies to curves AND maps
+    enabled: true
+    produce_non_gl: true
+    produce_gl: true
+  expected_pois: 862    # only triggers a warning if the POI count differs, now will be about 25K!
+  only_coordinate_pois: true   # (not read by v13; always true in practice)
+
+plotting:
+  dpi: 150              # curves and maps
+  figure_format: png    # (not read by v13; always png)
+  curves:               # (all six statistics always plotted)
+    loglog: true
+    show_mean: true
+    show_median: true
+    show_p16: true
+    show_p84: true
+    show_ci: true
+    statistics: [mean, upper_ci, lower_ci, median, p16, p84]
+    x_label: Tsunami Maximum Amplitude (m)
+    right_axis: Average Return Period (ARP, years)
+  maps:
+    scatter_size: 24
+    zero_point_size: 14
+    height_vmin_m: 0.1
+    height_vmax_m: 10
+    height_colormap: imola        # imola | roma (needs cmcrameri)
+    height_discrete_levels: 12
+    height_colorbar_ticks_m: [0.1, 0.2, 0.3, 0.5, 0.7, 1, 1.5, 2, 3, 5, 7, 10]
+    poe_colormap: viridis
+    poe_vmin: 0.0001
+    poe_vmax: 1.0
+    make_model_maps: false
+    make_comparison_maps: false
+    comparison_models: [Davies_FAUS, Davies_VAUS, Davies_HS]
+    green_law_separate: true      # (not read by v13; GL/non-GL always separate)
+  map_extent:
+    xmin: 0
+    xmax: 360
+    ymin: -75
+    ymax: 75
+  map_ticks:                      # NEW in v13 (replaces the batlow script)
+    lon_major_deg: 30             # former batlow script used 60
+    lat_major_deg: 15             # former batlow script used 30
+    lon_minor_deg: 10
+    lat_minor_deg: 5              # former batlow script used 10
+  basemap:
+    enabled: true                 # (not read by v13; used if Basemap is installed)
+
+input:                            # (not read by v13; loader is positional)
+  coordinate_format: headerless_lon_lat_poi_extra
+  coordinate_columns:
+    longitude: 0
+    latitude: 1
+    poi: 2
+    extra_ignored: 3
