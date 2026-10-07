@@ -7,7 +7,7 @@ Simplified tsunami hazard-curve summation, curve plotting and map plotting.
 Workflow
 --------
 1) SUM
-   - Discover raw CSVs for each model.
+   - check raw CSVs for each model.
    - Group files by POI.
    - Sum the 24 rate/statistic columns independently.
    - Keep mih_thresholds unchanged.
@@ -29,4 +29,4 @@ Workflow
    - Davies_FAUS vs Davies_VAUS vs Davies_HS.
    - Non-GL and GL are always kept separate.
    - Three model panels use a common color scale for each metric.
-
+### See Valentina's version with netcdf and optmization 07-10-2026
