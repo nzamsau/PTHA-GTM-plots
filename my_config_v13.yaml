@@ -9,12 +9,14 @@ models:
 poi_coordinates: "/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots/POI_lon_lat_ID.txt"
 
 output:
-  directory: "/leonardo_scratch/fast/DTGEO_T1_2/GTM_PTHA_out"
+  directory: "/leonardo_scratch/fast/DTGEO_T1_2/GTM_PTHA_out_eposformat"
 
 hazard:
   thresholds_m: [1, 3, 5, 10]
   arp_years: [100, 500, 1000]
   exposure_period_years: 50
+  # PoE 1E+00 is omitted: it implies ARP 0 and an infinite target rate, so the curve inversion cannot return a finite MIH.
+  poe_probabilities_50yr: [5.0e-1, 2.0e-1, 1.0e-1, 5.0e-2, 2.0e-2, 1.0e-2, 5.0e-3, 2.0e-3, 1.0e-3, 5.0e-4, 2.0e-4, 1.0e-4, 5.0e-5, 2.0e-5]
 
 processing:
   families: [rate, variable_mu]

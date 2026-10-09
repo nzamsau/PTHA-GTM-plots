@@ -93,6 +93,7 @@ except Exception:
 # =============================================================================
 
 X_COLUMN = "mih_thresholds"
+NEAM_TABLE_EXPOSURE_YEARS = 50.0
 
 RATE_COLUMNS = {
     "mean": "rate_annual",
@@ -505,14 +506,13 @@ def interpolate_log_x(x, y, target):
     )
 
 
-def height_at_arp(x, rate, arp):
+def _height_at_rate(x, rate, target_rate):
     """
-    Invert an annual exceedance-rate hazard curve to obtain MIH at ARP.
+    Invert an annual exceedance-rate hazard curve using log-log interpolation.
 
     IMPORTANT:
     - x = tsunami maximum amplitude / MIH thresholds (m)
     - rate = annual exceedance rate (1/year)
-    - target rate = 1 / ARP
     - interpolation is performed in LOG(rate) versus LOG(height), matching
       the established diagnostic-map workflow.
     - The rate curve is first ordered by increasing height and made
@@ -530,7 +530,7 @@ def height_at_arp(x, rate, arp):
     h = h[valid]
     r = r[valid]
 
-    if len(h) < 2 or not np.isfinite(arp) or arp <= 0:
+    if len(h) < 2 or not np.isfinite(target_rate) or target_rate <= 0:
         return np.nan
 
     # 1) Height ascending: small tsunami height -> larger exceedance rate.
@@ -565,8 +565,6 @@ def height_at_arp(x, rate, arp):
     if len(r_unique) < 2:
         return np.nan
 
-    target_rate = 1.0 / float(arp)
-
     if target_rate < r_unique.min() or target_rate > r_unique.max():
         # The requested ARP is outside the resolved annual-rate range.
         return np.nan
@@ -586,6 +584,28 @@ def height_at_arp(x, rate, arp):
             )
         )
     )
+
+
+def height_at_arp(x, rate, arp):
+    """Invert an annual exceedance-rate curve to obtain height at an ARP."""
+    if not np.isfinite(arp) or arp <= 0:
+        return np.nan
+    return _height_at_rate(x, rate, 1.0 / float(arp))
+
+
+def height_at_poe(x, rate, poe, exposure_years):
+    """Invert an annual exceedance-rate curve to obtain height at a PoE."""
+    if (not np.isfinite(poe) or not 0 < poe < 1
+            or not np.isfinite(exposure_years) or exposure_years <= 0):
+        return np.nan
+    target_rate = -np.log1p(-float(poe)) / float(exposure_years)
+    return _height_at_rate(x, rate, target_rate)
+
+
+def poe_column_prefix(poe):
+    """Return the NEAM-style column prefix for a scientific-notation PoE."""
+    mantissa, exponent = f"{float(poe):.0e}".split("e")
+    return f"P{mantissa}E_{abs(int(exponent)):02d}"
 
 
 def load_coordinates(path, poi_column="POI", lat_column="lat", lon_column="lon"):
@@ -684,6 +704,76 @@ def calculate_metrics(
         return metrics
 
     return coordinates.merge(metrics, on="poi", how="left")
+
+
+NEAM_TABLE_STATISTICS = (
+    ("mean", "avg"),
+    ("lower_ci", "P02.5"),
+    ("p16", "P16"),
+    ("median", "P50"),
+    ("p84", "P84"),
+    ("upper_ci", "P97.5"),
+)
+
+
+def calculate_neam_table(summed, coordinates, family, poe_probabilities, exposure_years):
+    """Build NEAM-style MIH-at-PoE columns from one model's summed GL curves."""
+    cols = family_columns(family, gl=True)
+    coordinates = coordinates.drop_duplicates("poi", keep="first")
+    selected_pois = set(coordinates["poi"])
+    values_by_poi = {}
+
+    for poi, df in iter_summed_curves(summed, selected_pois):
+        x = numeric_series(df, X_COLUMN).to_numpy(float)
+        row = {}
+        for statistic, label in NEAM_TABLE_STATISTICS:
+            curve_column = cols[statistic]
+            if curve_column not in df.columns:
+                continue
+            rates = numeric_series(df, curve_column).to_numpy(float)
+            for poe in poe_probabilities:
+                column = f"{poe_column_prefix(poe)}{label}"
+                row[column] = height_at_poe(x, rates, poe, exposure_years)
+        values_by_poi[poi] = row
+
+    rows = []
+    for _, coordinate in coordinates.iterrows():
+        poi = coordinate["poi"]
+        rows.append({
+            "POI": poi,
+            "Region": "TBD",
+            "Lon": coordinate["lon"],
+            "Lat": coordinate["lat"],
+            "Depth": np.nan,
+            "hc_link": f"https://hazardcurves.tsunamidata.org/{poi}",
+            **values_by_poi.get(poi, {}),
+        })
+
+    table_columns = ["POI", "Region", "Lon", "Lat", "Depth", "hc_link"]
+    table_columns.extend(
+        f"{poe_column_prefix(poe)}{label}"
+        for statistic, label in NEAM_TABLE_STATISTICS
+        for poe in poe_probabilities
+    )
+    return pd.DataFrame(rows, columns=table_columns)
+
+
+def write_neam_tables(models, outdir, coordinates, families, poe_probabilities):
+    """Write one GL NEAM-style CSV for each configured model and family."""
+    table_dir = outdir / "epos_format_output"
+    table_dir.mkdir(parents=True, exist_ok=True)
+
+    for model in models:
+        summed = load_summed(outdir, model)
+        require_branch(summed, gl=True, model=model)
+        for family in families:
+            table = calculate_neam_table(
+                summed, coordinates, family, poe_probabilities,
+                NEAM_TABLE_EXPOSURE_YEARS,
+            )
+            path = table_dir / f"{safe_name(model)}_{safe_name(family)}_gl_epos_format.csv"
+            table.to_csv(path, index=False, na_rep="NaN")
+            print(f"[TABLE] {model} | {family} | GL -> {path}")
 
 
 # =============================================================================
@@ -1766,6 +1856,19 @@ def main():
         )
     ]
 
+    poe_probabilities = [
+        float(v)
+        for v in yaml_get(
+            cfg, "hazard", "poe_probabilities_50yr",
+            default=[5e-1, 2e-1, 1e-1, 5e-2, 2e-2, 1e-2,
+                     5e-3, 2e-3, 1e-3, 5e-4, 2e-4, 1e-4, 5e-5, 2e-5],
+        )
+    ]
+    if (not poe_probabilities
+            or any(not 0 < poe < 1 for poe in poe_probabilities)
+            or len({poe_column_prefix(poe) for poe in poe_probabilities}) != len(poe_probabilities)):
+        raise SystemExit("hazard.poe_probabilities_50yr must contain unique probabilities between 0 and 1.")
+
     arps = [
         float(v)
         for v in yaml_get(
@@ -1800,6 +1903,7 @@ def main():
     print(f"[FAMILIES] {', '.join(families)}")
     print(f"[EXPOSURE] {exposure_years:g} years")
     print(f"[THRESHOLDS] {thresholds}")
+    print(f"[TABLE PoE, {NEAM_TABLE_EXPOSURE_YEARS:g} yr] {poe_probabilities}")
     print(f"[ARPs] {arps}")
     print()
 
@@ -1814,6 +1918,9 @@ def main():
     else:
         print("========== 1. SUMMATION: SKIPPED ==========")
         print(f"Using existing: {outdir / 'summed_curves'}")
+
+    print("========== NEAM TABLES ==========")
+    write_neam_tables(models, outdir, coords, families, poe_probabilities)
 
     # 2. CURVES
     if not args.skip_curves:

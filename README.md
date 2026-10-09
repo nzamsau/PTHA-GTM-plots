@@ -14,20 +14,27 @@ Workflow
    - Write ONE summed NetCDF per model (summed_curves/<model>_summed_hazard_curves.nc).
      Percentiles combined assuming comonotonic source zones
 
-2) CURVES
+2) NEAM TABLES
+     - Write one GL-only CSV per model and family:
+         epos_format_output/<model>_<family>_gl_epos_format.csv.
+     - Use the configured 14 PoE targets in 50 years (PoE 1E+00 is omitted).
+     - The lower/upper CI curves are labeled P02.5/P97.5 in the output, as
+         configured for this export; region is TBD and depth is NaN.
+
+3) CURVES
    - Plot non-GL and GL separately.
    - Supports the "rate" family and the "variable_mu" family.
    - Main curve = mean; optional median and 16/84 percentiles.
    - NOTE: ~1 s per figure, so all ~21.8K POIs x 2 families x GL/non-GL takes
      about a day. Use --skip-curves, or restrict the POI file, unless needed.
 
-3) MAPS
+4) MAPS
    - For each model, separately for non-GL and GL:
        * PoE at selected MIH thresholds
        * MIH at selected return periods
    - The same products can be generated for rate and variable_mu.
 
-4) COMPARISON MAPS
+5) COMPARISON MAPS
    - Davies_FAUS vs Davies_VAUS vs Davies_HS.
    - Non-GL and GL are always kept separate.
    - Three model panels use a common color scale for each metric.
