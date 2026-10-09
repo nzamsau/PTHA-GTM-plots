@@ -30,13 +30,10 @@ WORKDIR="/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots"
 SCRIPT="GTMplots_v13.py"
 CONFIG="my_config_v13.yaml"
 
-# Select: SUM_ONLY | PLOT_ONLY | SUM_AND_PLOT | BUILD_INDEX | SUM_CHUNK | MERGE_SUMMARIES
-# Job-array workflow (override at submit time, e.g. --export=ALL,MODE=SUM_CHUNK,NCHUNKS=200):
-#   1) sbatch --export=ALL,MODE=BUILD_INDEX GTMplots_v13.slurm
-#   2) sbatch --array=0-199 --mem=4G --time=02:00:00 --export=ALL,MODE=SUM_CHUNK,NCHUNKS=200 GTMplots_v13.slurm
-#   3) sbatch --export=ALL,MODE=MERGE_SUMMARIES GTMplots_v13.slurm
+# Select: SUM_ONLY | MAPS_ONLY | PLOT_ONLY | SUM_AND_PLOT   (override at submit time: sbatch --export=ALL,MODE=MAPS_ONLY ...)
+# Curve plots take ~1 s per figure and POI (tens of hours for all POIs): use MAPS_ONLY, or raise --time.
+# Input is the hazard_curves_*.nc folder set in the YAML (made by csv_to_netcdf.py); no job array needed.
 MODE="${MODE:-SUM_ONLY}"
-NCHUNKS="${NCHUNKS:-200}"
 
 # Activate the Python environment (needs pyyaml, pandas, matplotlib,
 # cmcrameri; Basemap optional for coastlines). Example:
@@ -65,18 +62,11 @@ case "$MODE" in
   PLOT_ONLY)
     CMD=(python3 "$SCRIPT" --config "$CONFIG" --skip-summation)
     ;;
+  MAPS_ONLY)
+    CMD=(python3 "$SCRIPT" --config "$CONFIG" --skip-summation --skip-curves)
+    ;;
   SUM_AND_PLOT)
     CMD=(python3 "$SCRIPT" --config "$CONFIG")
-    ;;
-  BUILD_INDEX)
-    CMD=(python3 "$SCRIPT" --config "$CONFIG" --build-index)
-    ;;
-  SUM_CHUNK)
-    CMD=(python3 "$SCRIPT" --config "$CONFIG" --skip-curves --skip-maps
-         --chunk "${SLURM_ARRAY_TASK_ID:?SUM_CHUNK must be submitted with --array}" --nchunks "$NCHUNKS")
-    ;;
-  MERGE_SUMMARIES)
-    CMD=(python3 "$SCRIPT" --config "$CONFIG" --merge-summaries)
     ;;
   *)
     echo "ERROR: unknown MODE: $MODE" >&2

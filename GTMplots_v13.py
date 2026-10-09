@@ -8,17 +8,19 @@ Simplified tsunami hazard-curve summation, curve plotting and map plotting.
 Workflow
 --------
 1) SUM
-   - Discover raw CSVs for each model.
-   - Group files by POI.
-   - Sum the 24 rate/statistic columns independently.
+   - Read the hazard_curves_<subduction>_{nogl,gl}.nc files of each model
+     (made by csv_to_netcdf.py) from the model directory.
+   - Sum the 24 rate/statistic columns independently over the subductions.
    - Keep mih_thresholds unchanged.
-   - Write one *_summed_hc.csv per POI.
+   - Write ONE summed NetCDF per model (summed_curves/<model>_summed_hazard_curves.nc).
      Percentiles combined assuming comonotonic source zones
 
 2) CURVES
    - Plot non-GL and GL separately.
    - Supports the "rate" family and the "variable_mu" family.
    - Main curve = mean; optional median and 16/84 percentiles.
+   - NOTE: ~1 s per figure, so all ~21.8K POIs x 2 families x GL/non-GL takes
+     about a day. Use --skip-curves, or restrict the POI file, unless needed.
 
 3) MAPS
    - For each model, separately for non-GL and GL:
@@ -54,16 +56,22 @@ Headerless, positional columns (comma-, tab- or space-separated):
 from __future__ import annotations
 
 import argparse
-import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from collections import defaultdict
 
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator, NullFormatter
 from matplotlib.colors import TwoSlopeNorm
+
+try:
+    import netCDF4
+except ImportError as exc:
+    raise SystemExit(
+        "netCDF4 is required. Install it with: pip install netCDF4"
+    ) from exc
 
 try:
     import yaml
@@ -175,83 +183,6 @@ def parse_model_dirs(items: list[str]) -> dict[str, Path]:
     return out
 
 
-def find_csvs(model_dir: Path) -> list[Path]:
-    """Find raw all_hc_*.csv files recursively (following symlinks), excluding our generated summed files."""
-    found = []
-    for root, _dirs, names in os.walk(model_dir, followlinks=True):
-        found.extend(
-            Path(root) / n for n in names
-            if n.startswith("all_hc_") and n.endswith(".csv") and "_summed_hc" not in n
-        )
-    return sorted(found)
-
-
-_POI_DELIMS = "_-. "
-
-
-def match_poi(stem: str, allowed_pois=None) -> str | None:
-    """
-    Match a file stem to a POI from the authoritative list, using the name only.
-
-    The POI must be an exact stem, or a part of it that starts and ends at the
-    stem edges or at one of _ - . (space), so 'id1084' never matches
-    'id10844'. The longest match wins. Cost is independent of the POI count.
-    """
-    stem = stem.replace("_summed_hc", "")
-    if allowed_pois is None:
-        return stem
-    if stem in allowed_pois:
-        return stem
-    n = len(stem)
-    starts = [0] + [i for i in range(1, n) if stem[i - 1] in _POI_DELIMS]
-    ends = [j for j in range(1, n) if stem[j] in _POI_DELIMS] + [n]
-    best = None
-    for i in starts:
-        for j in ends:
-            if j > i and (best is None or j - i > len(best)) and stem[i:j] in allowed_pois:
-                best = stem[i:j]
-    return best
-
-
-def build_file_index(model_dir: Path, allowed_pois=None) -> dict[str, list[Path]]:
-    """Group raw CSVs by POI from file names only (no file is opened)."""
-    files = find_csvs(model_dir)
-    if not files:
-        raise FileNotFoundError(f"No raw CSV files found in {model_dir}")
-    grouped: dict[str, list[Path]] = defaultdict(list)
-    for path in files:
-        poi = match_poi(path.stem, allowed_pois)
-        if poi is not None:
-            grouped[poi].append(path)
-    return grouped
-
-
-def file_index_path(output_dir: Path, model: str) -> Path:
-    return output_dir / "file_index" / f"{safe_name(model)}_file_index.csv"
-
-
-def write_file_index(model: str, model_dir: Path, output_dir: Path, allowed_pois=None) -> None:
-    grouped = build_file_index(model_dir, allowed_pois)
-    if not grouped:
-        raise RuntimeError(f"No CSVs in {model_dir} match the selected POIs")
-    path = file_index_path(output_dir, model)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    rows = [(poi, str(p)) for poi, ps in sorted(grouped.items()) for p in ps]
-    pd.DataFrame(rows, columns=["poi", "path"]).to_csv(path, index=False)
-    print(f"[INDEX] {model}: {len(grouped)} POIs, {len(rows)} files -> {path}")
-
-
-def read_file_index(model: str, output_dir: Path, allowed_pois=None) -> dict[str, list[Path]]:
-    path = file_index_path(output_dir, model)
-    if not path.exists():
-        raise SystemExit(f"File index not found: {path}. Run once with --build-index first.")
-    df = pd.read_csv(path, dtype=str, keep_default_na=False)
-    grouped: dict[str, list[Path]] = defaultdict(list)
-    for poi, p in zip(df["poi"], df["path"]):
-        if allowed_pois is None or poi in allowed_pois:
-            grouped[poi].append(Path(p))
-    return grouped
-
 def numeric_series(df: pd.DataFrame, column: str) -> pd.Series:
     return pd.to_numeric(df[column], errors="coerce")
 
@@ -285,99 +216,146 @@ def numeric_series(df: pd.DataFrame, column: str) -> pd.Series:
 # -----------------------------------------------------------------------------
 # =============================================================================
 
-_ALL_COLUMNS_SET = set(ALL_COLUMNS)
-_SUMMARY_COLUMNS = ["model", "poi", "n_files_used", "output_file"]
+NC_PREFIX = "hazard_curves_"
+VALUE_COLUMNS = ALL_COLUMNS[1:]
+_NOGL_COLUMNS = [c for c in VALUE_COLUMNS if not c.endswith(GL_SUFFIX)]
+_GL_COLUMNS = [c for c in VALUE_COLUMNS if c.endswith(GL_SUFFIX)]
 
 
-def sum_poi(model: str, poi: str, paths: list[Path], model_out: Path) -> dict | None:
-    """Sum all source/subduction files of one POI into <POI>_summed_hc.csv."""
-    frames = []; used = []
-    for path in paths:
-        try:
-            df = pd.read_csv(path, usecols=lambda c: c in _ALL_COLUMNS_SET)
-            if X_COLUMN not in df.columns:
-                print(f"[SKIP] {path.name}: no {X_COLUMN}")
-                continue
-            df = df.apply(pd.to_numeric, errors="coerce")
-            frames.append(df); used.append(path)
-        except Exception as exc:
-            print(f"[WARN] {model}/{poi}: skipped {path.name}: {exc}")
-    if not frames:
-        return None
-    x_ref = frames[0][X_COLUMN].reset_index(drop=True)
-    for df in frames[1:]:
-        x = df[X_COLUMN].reset_index(drop=True)
-        if len(x) != len(x_ref) or not np.allclose(x_ref.to_numpy(float), x.to_numpy(float), equal_nan=True):
-            print(f"[SKIP] {model}/{poi}: MIH threshold mismatch")
-            return None
-    out = pd.DataFrame({X_COLUMN: x_ref})
-    for col in ALL_COLUMNS[1:]:
-        values = [df[col].fillna(0.0) for df in frames if col in df.columns]
-        out[col] = sum(values) if values else np.nan
-    out.insert(0, "poi", poi)
-    out_file = model_out / f"{safe_name(poi)}_summed_hc.csv"
-    out.to_csv(out_file, index=False)
-    print(f"[SUM] {model} | POI={poi} | {len(used)} source/subduction files -> {out_file.name}")
-    return {"model": model, "poi": poi, "n_files_used": len(used), "output_file": str(out_file)}
+def find_subduction_files(model_dir: Path) -> list[tuple[str, Path, Path]]:
+    """(subduction, nogl file, gl file) for each hazard_curves_<subduction>_nogl.nc in model_dir."""
+    found = []
+    for nogl in sorted(model_dir.glob(f"{NC_PREFIX}*_nogl.nc")):
+        name = nogl.name[len(NC_PREFIX):-len("_nogl.nc")]
+        gl = nogl.with_name(f"{NC_PREFIX}{name}_gl.nc")
+        if not gl.exists():
+            raise FileNotFoundError(f"Missing GL file for subduction '{name}': {gl}")
+        found.append((name, nogl, gl))
+    if not found:
+        raise FileNotFoundError(f"No {NC_PREFIX}*_nogl.nc files found in {model_dir}")
+    return found
+
+
+def summed_path(output_dir: Path, model: str) -> Path:
+    return output_dir / "summed_curves" / f"{safe_name(model)}_summed_hazard_curves.nc"
 
 
 def sum_model(model: str, model_dir: Path, output_dir: Path, allowed_pois=None,
-              chunk: int | None = None, nchunks: int | None = None,
-              use_index: bool = False) -> pd.DataFrame:
-    """Sum all source/subduction files into ONE hazard curve per POI.
+              use_nogl: bool = True, use_gl: bool = True) -> Path:
+    """Sum all subduction files into ONE hazard curve per POI (one NetCDF per model).
 
-    With chunk/nchunks, only POIs sorted[chunk::nchunks] are processed (job arrays).
+    use_nogl / use_gl select which branch's files are read and written.
     """
-    if use_index:
-        grouped = read_file_index(model, output_dir, allowed_pois)
-    else:
-        grouped = build_file_index(model_dir, allowed_pois)
-    if not grouped:
-        raise RuntimeError(f"No usable CSVs found for {model} among the selected POIs")
+    subs = find_subduction_files(model_dir)
+    print(f"[SUM] {model}: {len(subs)} subductions: {', '.join(s[0] for s in subs)}")
+    print(f"[SUM] {model}: branches: {'non-GL ' if use_nogl else ''}{'GL' if use_gl else ''}")
 
-    pois = sorted(grouped)
-    if chunk is not None:
-        pois = pois[chunk::nchunks]
-        print(f"[CHUNK] {chunk}/{nchunks}: {len(pois)} of {len(grouped)} POIs")
+    pois = mih = keep = None
+    totals: dict[str, np.ndarray] = {}
+    n_used = None
 
-    model_out = output_dir / "summed_curves" / safe_name(model)
-    model_out.mkdir(parents=True, exist_ok=True)
+    for name, nogl, gl in subs:
+        counted = False
+        for path, columns, wanted in ((nogl, _NOGL_COLUMNS, use_nogl), (gl, _GL_COLUMNS, use_gl)):
+            if not wanted:
+                continue
+            with netCDF4.Dataset(path) as ds:
+                ds.set_auto_mask(False)
+                file_pois = [str(p) for p in ds["poi"][:]]
+                file_mih = ds[X_COLUMN][:].astype(float)
+                if pois is None:
+                    pois, mih = file_pois, file_mih
+                    keep = np.array([allowed_pois is None or p in allowed_pois for p in pois])
+                    if not keep.any():
+                        raise RuntimeError(f"No station in {path.name} matches the selected POIs")
+                    n_used = np.zeros(int(keep.sum()), dtype=np.int16)
+                elif file_pois != pois:
+                    raise SystemExit(f"{path.name}: station list differs from the first file")
+                elif len(file_mih) != len(mih) or not np.allclose(file_mih, mih, rtol=1e-9, atol=0):
+                    raise SystemExit(f"{path.name}: MIH thresholds differ from the first file")
+                for col in columns:
+                    # NaN (POI without data in this subduction) contributes 0 to the sum.
+                    arr = np.nan_to_num(ds[col][:][keep].astype(np.float64), nan=0.0)
+                    totals[col] = totals.get(col, 0.0) + arr
+                if not counted:
+                    has_data = np.isfinite(ds[columns[0]][:][keep]).any(axis=1)
+                    n_used += has_data.astype(np.int16)
+                    counted = True
+        print(f"[SUM] {model} | {name} added")
 
-    summary_rows = []
-    for poi in pois:
-        row = sum_poi(model, poi, grouped[poi], model_out)
-        if row is not None:
-            summary_rows.append(row)
+    kept_pois = [p for p, k in zip(pois, keep) if k]
+    with_data = n_used > 0
+    if not with_data.any():
+        raise RuntimeError(f"{model}: no selected POI has data in any subduction")
+    print(f"[SUM] {model}: {int(with_data.sum())}/{len(kept_pois)} POIs with data in at least one subduction")
 
-    summary = pd.DataFrame(summary_rows, columns=_SUMMARY_COLUMNS)
-    suffix = "" if chunk is None else f"_chunk{chunk:04d}"
-    summary.to_csv(output_dir / "summed_curves" / f"{safe_name(model)}_summation_summary{suffix}.csv", index=False)
-    return summary
+    path = summed_path(output_dir, model)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".nc.tmp")
+    with netCDF4.Dataset(tmp, "w", format="NETCDF4") as ds:
+        ds.createDimension("station", int(with_data.sum()))
+        ds.createDimension(X_COLUMN, len(mih))
+        v = ds.createVariable("poi", str, ("station",))
+        v[:] = np.array([p for p, w in zip(kept_pois, with_data) if w], dtype=object)
+        v = ds.createVariable("n_subductions_used", "i2", ("station",))
+        v[:] = n_used[with_data]
+        v = ds.createVariable(X_COLUMN, "f8", (X_COLUMN,))
+        v.units = "m"
+        v[:] = mih
+        for col in totals:
+            v = ds.createVariable(col, "f4", ("station", X_COLUMN), zlib=True, complevel=4, shuffle=True,
+                                  chunksizes=(min(int(with_data.sum()), 512), len(mih)))
+            v.units = "events per year"
+            v[:] = totals[col][with_data]
+        ds.model = model
+        ds.source_directory = str(model_dir)
+        ds.subductions = ", ".join(s[0] for s in subs)
+    tmp.replace(path)
+    print(f"[SUM] {model} -> {path}")
+    return path
 
 
 def run_summation(models: dict[str, Path], outdir: Path, allowed_pois=None,
-                  chunk: int | None = None, nchunks: int | None = None,
-                  build_index: bool = False) -> None:
+                  use_nogl: bool = True, use_gl: bool = True) -> None:
     for model, model_dir in models.items():
-        if build_index:
-            write_file_index(model, model_dir, outdir, allowed_pois)
-        else:
-            sum_model(model, model_dir, outdir, allowed_pois=allowed_pois,
-                      chunk=chunk, nchunks=nchunks, use_index=chunk is not None)
+        sum_model(model, model_dir, outdir, allowed_pois=allowed_pois, use_nogl=use_nogl, use_gl=use_gl)
 
 
-def merge_summaries(models: dict[str, Path], outdir: Path) -> None:
-    """Concatenate per-chunk summation summaries into one file per model."""
-    sdir = outdir / "summed_curves"
-    for model in models:
-        parts = sorted(sdir.glob(f"{safe_name(model)}_summation_summary_chunk*.csv"))
-        if not parts:
-            print(f"[WARN] {model}: no chunk summaries found in {sdir}")
+@dataclass
+class SummedCurves:
+    poi: list[str]
+    x: np.ndarray
+    data: dict[str, np.ndarray]
+
+
+def load_summed(output_dir: Path, model: str) -> SummedCurves:
+    path = summed_path(output_dir, model)
+    if not path.exists():
+        raise SystemExit(f"Summed curves not found: {path}. Run the summation first (no --skip-summation).")
+    with netCDF4.Dataset(path) as ds:
+        ds.set_auto_mask(False)
+        return SummedCurves(
+            poi=[str(p) for p in ds["poi"][:]],
+            x=ds[X_COLUMN][:].astype(float),
+            data={c: ds[c][:] for c in VALUE_COLUMNS if c in ds.variables},
+        )
+
+
+def require_branch(summed: SummedCurves, gl: bool, model: str) -> None:
+    cols = _GL_COLUMNS if gl else _NOGL_COLUMNS
+    if any(c not in summed.data for c in cols):
+        raise SystemExit(
+            f"{model}: the summed file has no {'GL' if gl else 'non-GL'} columns. "
+            f"Enable that branch in processing.green_law and rerun the summation."
+        )
+
+
+def iter_summed_curves(summed: SummedCurves, allowed_pois=None):
+    """Yield (poi, DataFrame with mih_thresholds and the 24 summed columns)."""
+    for i, poi in enumerate(summed.poi):
+        if allowed_pois is not None and poi not in allowed_pois:
             continue
-        merged = pd.concat([pd.read_csv(p) for p in parts], ignore_index=True).sort_values("poi")
-        target = sdir / f"{safe_name(model)}_summation_summary.csv"
-        merged.to_csv(target, index=False)
-        print(f"[MERGE] {model}: {len(parts)} chunks, {len(merged)} POIs -> {target}")
+        yield poi, pd.DataFrame({X_COLUMN: summed.x, **{c: a[i] for c, a in summed.data.items()}})
 
 
 # =============================================================================
@@ -395,17 +373,12 @@ def family_columns(family: str, gl: bool) -> dict[str, str]:
     return make_gl_columns(base) if gl else base
 
 
-def read_summed_curves(model_dir: Path) -> list[Path]:
-    return sorted(model_dir.glob("*_summed_hc.csv"))
-
-
-def plot_curve_file(
-    path: Path, output_dir: Path, model: str, family: str, gl: bool,
+def plot_curve(
+    poi: str, df: pd.DataFrame, output_dir: Path, model: str, family: str, gl: bool,
     dpi: int = 300, exposure_years: float = 50.0, curve_cfg: dict | None = None,
     diagnostic_rows: list | None = None,
 ) -> None:
     """Plot all six statistics for one family and GL/non-GL branch."""
-    df=pd.read_csv(path)
     cols=family_columns(family,gl)
     if X_COLUMN not in df.columns:
         return
@@ -416,8 +389,6 @@ def plot_curve_file(
     order=np.argsort(x[valid_x]); xp=x[valid_x][order]
 
     curves={k:(numeric_series(df,c).to_numpy(float) if c in df.columns else None) for k,c in cols.items()}
-    poi=(normalize_poi(df["poi"].iloc[0]) if "poi" in df.columns and len(df) else path.stem.replace("_summed_hc",""))
-    poi=poi or path.stem.replace("_summed_hc","")
 
     styles={
       "mean":dict(linewidth=2.5,marker="o",markersize=4.5,label="Mean"),
@@ -482,16 +453,15 @@ def run_curves(models: dict[str, Path], outdir: Path, families: list[str], dpi: 
     make_non_gl=green_law_cfg.get("produce_non_gl",True); make_gl=green_law_cfg.get("produce_gl",True)
     diag=[]
     for model in models:
-        summed_dir=outdir/"summed_curves"/safe_name(model)
-        files=read_summed_curves(summed_dir)
-        if allowed_pois is not None:
-            files=[p for p in files if (pd.read_csv(p,nrows=1).get("poi",pd.Series([p.stem.replace("_summed_hc","")])).iloc[0] in allowed_pois)]
-        print(f"[CURVES] {model}: plotting {len(files)} selected summed POI curves")
+        summed=load_summed(outdir,model)
+        n_sel=sum(1 for p in summed.poi if allowed_pois is None or p in allowed_pois)
+        print(f"[CURVES] {model}: plotting {n_sel} selected summed POI curves")
         for family in families:
             for gl in ([False,True] if enabled and make_non_gl and make_gl else ([False] if make_non_gl else ([True] if enabled and make_gl else []))):
                 target=outdir/"curves"/("gl" if gl else "non_gl")/family/safe_name(model)
-                for path in files:
-                    plot_curve_file(path,target,model,family,gl,dpi=dpi,exposure_years=exposure_years,curve_cfg=curve_cfg,diagnostic_rows=diag)
+                require_branch(summed,gl,model)
+                for poi,df in iter_summed_curves(summed,allowed_pois):
+                    plot_curve(poi,df,target,model,family,gl,dpi=dpi,exposure_years=exposure_years,curve_cfg=curve_cfg,diagnostic_rows=diag)
     ddir=outdir/"diagnostics"; ddir.mkdir(parents=True,exist_ok=True)
     pd.DataFrame(diag).to_csv(ddir/"curve_diagnostics.csv",index=False)
     print(f"[DIAGNOSTIC] {ddir/'curve_diagnostics.csv'} ({len(diag)} rows)")
@@ -663,7 +633,7 @@ def normalize_poi(value):
 
 def calculate_metrics(
     model: str,
-    summed_dir: Path,
+    summed: SummedCurves,
     coordinates: pd.DataFrame,
     family: str,
     gl: bool,
@@ -675,17 +645,7 @@ def calculate_metrics(
     cols = family_columns(family, gl)
     rows = []
 
-    for path in read_summed_curves(summed_dir):
-        df = pd.read_csv(path)
-        poi = (
-            normalize_poi(df["poi"].iloc[0])
-            if "poi" in df.columns and len(df) > 0
-            else normalize_poi(path.stem.replace("_summed_hc", ""))
-        )
-
-        if poi is None or poi not in set(coordinates["poi"]):
-            continue
-
+    for poi, df in iter_summed_curves(summed, set(coordinates["poi"])):
         if X_COLUMN not in df.columns or cols["mean"] not in df.columns:
             continue
 
@@ -1595,17 +1555,20 @@ def run_maps(
     make_model_maps = bool(_map_cfg(cfg).get("make_model_maps", True))
     make_comparison_maps = bool(_map_cfg(cfg).get("make_comparison_maps", True))
 
+    summed_by_model = {model: load_summed(outdir, model) for model in models}
+
     for family in families:
         for gl in gl_branches:
 
             metric_tables = {}
 
             for model in models:
-                summed_dir = outdir / "summed_curves" / safe_name(model)
+                summed = summed_by_model[model]
+                require_branch(summed, gl, model)
 
                 metrics = calculate_metrics(
                     model,
-                    summed_dir,
+                    summed,
                     coordinates,
                     family,
                     gl,
@@ -1745,37 +1708,7 @@ def main():
         help="Skip all maps.",
     )
 
-    parser.add_argument(
-        "--build-index",
-        action="store_true",
-        help="Scan model folders once, write the POI->file index, and exit.",
-    )
-
-    parser.add_argument(
-        "--chunk", type=int, default=None,
-        help="Summation only: process POIs sorted[chunk::nchunks] (job arrays; needs --build-index first).",
-    )
-
-    parser.add_argument(
-        "--nchunks", type=int, default=None,
-        help="Total number of chunks used with --chunk.",
-    )
-
-    parser.add_argument(
-        "--merge-summaries",
-        action="store_true",
-        help="Merge per-chunk summation summaries and exit.",
-    )
-
     args = parser.parse_args()
-
-    if (args.chunk is None) != (args.nchunks is None):
-        raise SystemExit("--chunk and --nchunks must be given together.")
-    if args.chunk is not None:
-        if not 0 <= args.chunk < args.nchunks:
-            raise SystemExit("--chunk must satisfy 0 <= chunk < nchunks.")
-        if not (args.skip_curves and args.skip_maps):
-            raise SystemExit("--chunk applies to summation only; add --skip-curves --skip-maps.")
 
     cfg = load_yaml_config(args.config)
     validate_yaml_config(cfg)
@@ -1871,19 +1804,13 @@ def main():
     print()
 
     # 1. SUM
-    if args.build_index:
-        run_summation(models, outdir, allowed_pois=allowed_pois, build_index=True)
-        return
-    if args.merge_summaries:
-        merge_summaries(models, outdir)
-        return
-
     if not args.skip_summation:
         print("========== 1. SUMMATION ==========")
-        run_summation(
-            models, outdir, allowed_pois=allowed_pois,
-            chunk=args.chunk, nchunks=args.nchunks,
-        )
+        use_gl = bool(green_law_cfg.get("enabled", True) and green_law_cfg.get("produce_gl", True))
+        use_nogl = bool(green_law_cfg.get("produce_non_gl", True))
+        if not (use_gl or use_nogl):
+            raise SystemExit("processing.green_law: both GL and non-GL are disabled.")
+        run_summation(models, outdir, allowed_pois=allowed_pois, use_nogl=use_nogl, use_gl=use_gl)
     else:
         print("========== 1. SUMMATION: SKIPPED ==========")
         print(f"Using existing: {outdir / 'summed_curves'}")

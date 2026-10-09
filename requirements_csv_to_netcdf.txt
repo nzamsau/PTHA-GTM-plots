@@ -1,0 +1,4 @@
+# Python >= 3.9. Needed only by csv_to_netcdf.py
+numpy>=1.23
+pandas>=1.5
+netCDF4>=1.6

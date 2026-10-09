@@ -1,6 +1,7 @@
 # config_v13.yaml  -- used by: python3 GTMplots_v13.py --config config_v13.yaml
 # Keys marked "(not read by v13)" are kept for reference only.
 
+# Each model = a folder with hazard_curves_<subduction>_nogl.nc and _gl.nc (from csv_to_netcdf.py)
 models:
   Davies_FAUS: "/PATH/Davies_FAUS"
   Davies_VAUS: "/PATH/Davies_VAUS"
@@ -19,7 +20,7 @@ hazard:
 
 processing:
   families: [rate, variable_mu]
-  green_law:            # applies to curves AND maps
+  green_law:            # applies to summation, curves AND maps (produce_non_gl: false = GL only)
     enabled: true
     produce_non_gl: true
     produce_gl: true

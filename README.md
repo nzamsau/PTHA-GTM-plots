@@ -7,17 +7,19 @@ Simplified tsunami hazard-curve summation, curve plotting and map plotting.
 Workflow
 --------
 1) SUM
-   - Discover raw CSVs for each model.
-   - Group files by POI.
-   - Sum the 24 rate/statistic columns independently.
+   - Read the hazard_curves_<subduction>_{nogl,gl}.nc files of each model
+     (made by csv_to_netcdf.py, one nogl + one gl file per subduction).
+   - Sum the 24 rate/statistic columns independently over the subductions.
    - Keep mih_thresholds unchanged.
-   - Write one *_summed_hc.csv per POI.
+   - Write ONE summed NetCDF per model (summed_curves/<model>_summed_hazard_curves.nc).
      Percentiles combined assuming comonotonic source zones
 
 2) CURVES
    - Plot non-GL and GL separately.
    - Supports the "rate" family and the "variable_mu" family.
    - Main curve = mean; optional median and 16/84 percentiles.
+   - NOTE: ~1 s per figure, so all ~21.8K POIs x 2 families x GL/non-GL takes
+     about a day. Use --skip-curves, or restrict the POI file, unless needed.
 
 3) MAPS
    - For each model, separately for non-GL and GL:
@@ -30,9 +32,53 @@ Workflow
    - Non-GL and GL are always kept separate.
    - Three model panels use a common color scale for each metric.
 
+Preparing the input: csv_to_netcdf.py
+-------------------------------------
+GTMplots_v13.py reads NetCDF files, not the raw per-POI CSVs. csv_to_netcdf.py packs
+the CSVs of each subduction (all_hc_<subduction>_<POI>.csv) into two files:
+
+    hazard_curves_<subduction>_nogl.nc   columns without the _gl suffix
+    hazard_curves_<subduction>_gl.nc     columns with the _gl suffix
+
+Each file has dimensions (station, mih_thresholds). Stations are all POIs of the POI
+file in a fixed order; DART stations (POI id starting with "DART") hold their non-GL
+values in the _gl file. Column names are read from the CSV header.
+
+Requirements: Python >= 3.9 and `pip install -r requirements_csv_to_netcdf.txt`
+(numpy, pandas, netCDF4). One subduction can be converted on any machine, no HPC needed.
+
+Expected input layout: one folder per subduction, each with its all_hc_*.csv files.
+
+    /path/to/output/seram/all_hc_seram_<POI>.csv
+    /path/to/output/banda/all_hc_banda_<POI>.csv
+
+POI file: headerless, columns `lon lat POI extra` (e.g. POI_lon_lat_ID.txt).
+
+One subduction (fine to run directly; on a machine without Slurm, run it once per subduction):
+
+    python3 csv_to_netcdf.py --subduction-dir /path/to/output/seram \
+        --poi-file POI_lon_lat_ID.txt --output-dir /path/to/netcdf_out
+
+All subductions on the cluster: submit as a batch job, do NOT run it on a login node
+(each subduction reads ~22K CSV files; the job converts them one after another):
+
+    sbatch --export=ALL,SUBDUCTION=ALL csv_to_netcdf.slurm
+
+One subduction as a batch job: `sbatch --export=ALL,SUBDUCTION=seram csv_to_netcdf.slurm`.
+Paths (CSV_ROOT, POI_FILE, OUTDIR) are set at the top of csv_to_netcdf.slurm.
+
+Optional flags:
+   --sig-digits N   round to N significant digits for smaller files (default 0 = off)
+   --verify N       re-read N random POIs and compare with the CSVs (default 20, 0 = off)
+   --workers N      parallel CSV readers (default 16; lower it on a slow disk)
+   --max-pois N     only the first N POIs of the POI file (quick test)
+
+Check the log for "[VERIFY] ... max relative error"; about 6e-8 is expected (float32).
+Existing output files are overwritten.
+
+Then point `models` in the YAML to the --output-dir folder.
 # Valentina
 ```
-sbatch --export=ALL,MODE=BUILD_INDEX GTMplots_v13.slurm
-sbatch --array=0-199 --mem=4G --time=02:00:00 --export=ALL,MODE=SUM_CHUNK,NCHUNKS=200 GTMplots_v13.slurm
-sbatch --export=ALL,MODE=MERGE_SUMMARIES GTMplots_v13.slurm
+sbatch --export=ALL,MODE=SUM_ONLY GTMplots_v13.slurm
+sbatch --export=ALL,MODE=MAPS_ONLY GTMplots_v13.slurm
 ```
