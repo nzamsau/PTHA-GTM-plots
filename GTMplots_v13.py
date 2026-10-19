@@ -15,6 +15,11 @@ Workflow
    - Write ONE summed NetCDF per model (summed_curves/<model>_summed_hazard_curves.nc).
      Percentiles combined assuming comonotonic source zones
 
+   - Also write the GL hazard curves (PoE vs MIH) as XML, one file per model,
+     family and statistic (mean, median, p16, p84, CI25, CI975):
+     xml_output/<model>/GTM_PTHA-<family>-<stat>.xml (tsunamiName="GTHM26";
+     family "rate" is named constant_mu in the file names).
+
 2) CURVES
    - Plot non-GL and GL separately.
    - Supports the "rate" family and the "variable_mu" family.
@@ -50,7 +55,7 @@ explicitly; other Crameri names (e.g. batlow) work if cmcrameri is installed.
 POI coordinate CSV
 ------------------
 Headerless, positional columns (comma-, tab- or space-separated):
-    col 0 = longitude, col 1 = latitude, col 2 = POI id, col 3 = ignored
+    col 0 = longitude, col 1 = latitude, col 2 = POI id, col 3 = depth (optional)
 """
 
 from __future__ import annotations
@@ -58,7 +63,9 @@ from __future__ import annotations
 import argparse
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 import numpy as np
 import pandas as pd
@@ -613,7 +620,7 @@ def load_coordinates(path, poi_column="POI", lat_column="lat", lon_column="lon")
     Read the user's headerless 4-column POI coordinate CSV.
 
     Column 0 = longitude, column 1 = latitude, column 2 = POI identifier/name,
-    column 3 (if present) = extra value and is ignored.
+    column 3 (if present) = depth; NaN when absent.
 
     POI names are treated as opaque identifiers: ID*, Id*, comp*, DART*,
     station/country names, etc. are all handled without special rules.
@@ -633,6 +640,8 @@ def load_coordinates(path, poi_column="POI", lat_column="lat", lon_column="lon")
         "lon": pd.to_numeric(df.iloc[:, 0], errors="coerce"),
         "lat": pd.to_numeric(df.iloc[:, 1], errors="coerce"),
         "POI": df.iloc[:, 2].astype(str).str.strip(),
+        "depth": (pd.to_numeric(df.iloc[:, 3], errors="coerce")
+                  if df.shape[1] > 3 else np.nan),
     })
     # Keep lowercase aliases because the plotting/map stages use lowercase
     # field names internally.
@@ -744,7 +753,7 @@ def calculate_neam_table(summed, coordinates, family, poe_probabilities, exposur
             "Region": "TBD",
             "Lon": coordinate["lon"],
             "Lat": coordinate["lat"],
-            "Depth": np.nan,
+            "Depth": coordinate["depth"] if "depth" in coordinate.index else np.nan,
             "hc_link": f"https://hazardcurves.tsunamidata.org/{poi}",
             **values_by_poi.get(poi, {}),
         })
@@ -774,6 +783,76 @@ def write_neam_tables(models, outdir, coordinates, families, poe_probabilities):
             path = table_dir / f"{safe_name(model)}_{safe_name(family)}_gl_epos_format.csv"
             table.to_csv(path, index=False, na_rep="NaN")
             print(f"[TABLE] {model} | {family} | GL -> {path}")
+
+
+# One XML hazard-curve file per statistic: (curve key, file tag, hazardCurveField attributes).
+XML_TSUNAMI_NAME = "GTHM26"
+XML_FILE_PREFIX = "GTM_PTHA"
+XML_FAMILY_LABELS = {"rate": "constant_mu"}
+XML_HAZARD_MODELS = {"rate": "Davies_HS_constant_mu", "variable_mu": "Davies_HS_variable_mu"}
+XML_STATISTICS = (
+    ("mean", "mean", {"statistics": "mean"}),
+    ("median", "median", {"percentileValue": "50", "statistics": "percentile"}),
+    ("p16", "p16", {"percentileValue": "16", "statistics": "percentile"}),
+    ("p84", "p84", {"percentileValue": "84", "statistics": "percentile"}),
+    ("lower_ci", "CI25", {"percentileValue": "CI25", "statistics": "percentile"}),
+    ("upper_ci", "CI975", {"percentileValue": "CI975", "statistics": "percentile"}),
+)
+
+
+def write_hazard_xml(path: Path, attrs: dict, mih, poe, sites, exposure_years: float, stamp: str,
+                     hazard_model: str):
+    """Write one TSUMAPS-style hazardResult XML. poe has shape (n_sites, n_mih); sites are (lat, lon)."""
+    field_attrs = "".join(f' {k}="{escape(v)}"' for k, v in attrs.items())
+    iml = " ".join(f"{v:.10g}" for v in mih)
+    tmp = path.with_suffix(".xml.tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write('<?xml version="1.0" ?>\n<hazardResult>\n')
+        fh.write(f'  <file_version date="{stamp}"/>\n')
+        fh.write(f'  <tsunami tsunamiName="{escape(XML_TSUNAMI_NAME)}"/>\n')
+        fh.write(f'  <hazardModel Model="ALL">{escape(hazard_model)}</hazardModel>\n')
+        fh.write(f'  <timeterm deltaT="{exposure_years:g}yr"/>\n')
+        fh.write(f"  <hazardCurveField{field_attrs}>\n")
+        fh.write(f'    <IML IMT="MIH">{iml}</IML>\n')
+        for (lat, lon), values in zip(sites, poe):
+            fh.write(
+                "    <HCNode>\n      <site>\n        <gmlPoint>\n"
+                f"          <gmlpos>{lat!r} {lon!r}</gmlpos>\n"
+                "        </gmlPoint>\n      </site>\n      <hazardCurve>\n"
+                f"        <poE>{' '.join(repr(v) for v in values.tolist())}</poE>\n"
+                "      </hazardCurve>\n    </HCNode>\n"
+            )
+        fh.write("  </hazardCurveField>\n</hazardResult>\n")
+    tmp.replace(path)
+
+
+def write_xml_outputs(models, outdir, coordinates, families, exposure_years):
+    """Write GL hazard curves (PoE vs MIH) as XML: one file per model, family and statistic."""
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    coordinates = coordinates.drop_duplicates("poi", keep="first")
+
+    for model in models:
+        summed = load_summed(outdir, model)
+        require_branch(summed, gl=True, model=model)
+        index = {poi: i for i, poi in enumerate(summed.poi)}
+        selected = coordinates[coordinates["poi"].isin(index)]
+        if selected.empty:
+            raise SystemExit(f"{model}: no coordinate POI found in the summed curves.")
+        rows = [index[poi] for poi in selected["poi"]]
+        sites = [(float(lat), float(lon)) for lat, lon in zip(selected["lat"], selected["lon"])]
+        model_dir = outdir / "xml_output" / safe_name(model)
+        model_dir.mkdir(parents=True, exist_ok=True)
+
+        for family in families:
+            cols = family_columns(family, gl=True)
+            for statistic, tag, attrs in XML_STATISTICS:
+                rates = np.asarray(summed.data[cols[statistic]], dtype=float)[rows]
+                poe = rate_to_poe(rates, exposure_years)
+                label = XML_FAMILY_LABELS.get(family, family)
+                path = model_dir / f"{XML_FILE_PREFIX}-{safe_name(label)}-{tag}.xml"
+                write_hazard_xml(path, attrs, summed.x, poe, sites, exposure_years, stamp,
+                                 XML_HAZARD_MODELS.get(family, family))
+                print(f"[XML] {model} | {family} | GL | {tag} ({len(sites)} POIs) -> {path}")
 
 
 # =============================================================================
@@ -1798,6 +1877,12 @@ def main():
         help="Skip all maps.",
     )
 
+    parser.add_argument(
+        "--write-csv",
+        action="store_true",
+        help="Also write the NEAM-style MIH-at-PoE CSV tables (slow, off by default).",
+    )
+
     args = parser.parse_args()
 
     cfg = load_yaml_config(args.config)
@@ -1919,8 +2004,12 @@ def main():
         print("========== 1. SUMMATION: SKIPPED ==========")
         print(f"Using existing: {outdir / 'summed_curves'}")
 
-    print("========== NEAM TABLES ==========")
-    write_neam_tables(models, outdir, coords, families, poe_probabilities)
+    if args.write_csv:
+        print("========== NEAM TABLES ==========")
+        write_neam_tables(models, outdir, coords, families, poe_probabilities)
+
+    print("========== XML HAZARD CURVES ==========")
+    write_xml_outputs(models, outdir, coords, families, exposure_years)
 
     # 2. CURVES
     if not args.skip_curves:

@@ -3,13 +3,13 @@
 
 # Each model = a folder with hazard_curves_<subduction>_nogl.nc and _gl.nc (from csv_to_netcdf.py)
 models:
-  PTHA: "/leonardo_scratch/fast/DTGEO_T1_2/GTM_PTHA_nc"
+  PTHA: "/leonardo/pub/userexternal/vmagni00/GTM_PTHA_allsubd_nc/"
 
 # The ONLY POI file the script reads (headerless: lon, lat, POI, extra)
-poi_coordinates: "/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots/POI_lon_lat_ID.txt"
+poi_coordinates: "/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots/POI_lon_lat_ID_depth.txt"
 
 output:
-  directory: "/leonardo_scratch/fast/DTGEO_T1_2/GTM_PTHA_out_eposformat"
+  directory: "/leonardo/pub/userexternal/vmagni00/GTM_PTHA_out_eposformat"
 
 hazard:
   thresholds_m: [1, 3, 5, 10]

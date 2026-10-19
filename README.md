@@ -14,12 +14,18 @@ Workflow
    - Write ONE summed NetCDF per model (summed_curves/<model>_summed_hazard_curves.nc).
      Percentiles combined assuming comonotonic source zones
 
-2) NEAM TABLES
-     - Write one GL-only CSV per model and family:
-         epos_format_output/<model>_<family>_gl_epos_format.csv.
-     - Use the configured 14 PoE targets in 50 years (PoE 1E+00 is omitted).
-     - The lower/upper CI curves are labeled P02.5/P97.5 in the output, as
-         configured for this export; region is TBD and depth is NaN.
+2) XML HAZARD CURVES (default) and NEAM TABLES (optional)
+     - Write the GL hazard curves (PoE in the exposure period vs MIH) as
+         TSUMAPS-style XML, one file per model, family and statistic:
+         xml_output/<model>/GTM_PTHA-<family>-<stat>.xml
+         with stat = mean, median, p16, p84, CI25 (lower CI), CI975 (upper CI);
+         family "rate" is named constant_mu in the file names;
+         tsunamiName="GTHM26"; hazardModel text = Davies_HS_constant_mu /
+         Davies_HS_variable_mu; one HCNode per POI (gmlpos = "lat lon").
+     - Only with --write-csv (slow, ~15 min per family): write one GL-only CSV
+         per model and family: epos_format_output/<model>_<family>_gl_epos_format.csv.
+         Uses the configured 14 PoE targets in 50 years (PoE 1E+00 is omitted);
+         the lower/upper CI curves are labeled P02.5/P97.5; region is TBD and depth is NaN.
 
 3) CURVES
    - Plot non-GL and GL separately.
