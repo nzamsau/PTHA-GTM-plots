@@ -2,13 +2,14 @@
 # Keys marked "(not read by v13)" are kept for reference only.
 
 # Each model = a folder with hazard_curves_<subduction>_nogl.nc and _gl.nc (from csv_to_netcdf.py)
+# Use one entry (e.g. PTHA) for a single model, or the three below for comparisons.
 models:
   Davies_FAUS: "/PATH/Davies_FAUS"
   Davies_VAUS: "/PATH/Davies_VAUS"
   Davies_HS: "/PATH/Davies_HS"
 
-# The ONLY POI file the script reads (headerless: lon, lat, POI, extra)
-poi_coordinates: "/PATH/POIs2runVal_noDARTs.csv"
+# Headerless: lon, lat, POI, optional depth; comma-, tab- or space-separated.
+poi_coordinates: "/PATH/POI_lon_lat_ID_depth.txt"
 
 output:
   directory: "/PATH/TO/MAIN/DIR/GTMplots_v13_out"
@@ -17,14 +18,17 @@ hazard:
   thresholds_m: [1, 3, 5, 10]
   arp_years: [100, 500, 1000]
   exposure_period_years: 50
+  # Optional --write-csv export only; always evaluated over 50 years.
+  # XML uses its own fixed 15 PoEs, including 1.0 (MIH = None), not this list.
+  poe_probabilities_50yr: [5.0e-1, 2.0e-1, 1.0e-1, 5.0e-2, 2.0e-2, 1.0e-2, 5.0e-3, 2.0e-3, 1.0e-3, 5.0e-4, 2.0e-4, 1.0e-4, 5.0e-5, 2.0e-5]
 
 processing:
   families: [rate, variable_mu]
   green_law:            # applies to summation, curves AND maps (produce_non_gl: false = GL only)
-    enabled: true
-    produce_non_gl: true
-    produce_gl: true
-  expected_pois: 862    # only triggers a warning if the POI count differs, now will be about 25K!
+    enabled: true       # keep true: XML is always generated and requires GL
+    produce_non_gl: true  # false for GL-only processing, as in my_config_v13.yaml
+    produce_gl: true    # keep true: XML is always generated and requires GL
+  expected_pois: 21893  # warning only; set to the row count of your coordinate file
   only_coordinate_pois: true   # (not read by v13; always true in practice)
 
 plotting:
@@ -45,15 +49,18 @@ plotting:
     zero_point_size: 14
     height_vmin_m: 0.1
     height_vmax_m: 10
-    height_colormap: imola        # imola | roma (needs cmcrameri)
+    height_colormap: imola        # imola / roma require cmcrameri; viridis does not
     height_discrete_levels: 12
     height_colorbar_ticks_m: [0.1, 0.2, 0.3, 0.5, 0.7, 1, 1.5, 2, 3, 5, 7, 10]
     poe_colormap: viridis
     poe_vmin: 0.0001
     poe_vmax: 1.0
-    make_model_maps: false
-    make_comparison_maps: false
-    comparison_models: [Davies_FAUS, Davies_VAUS, Davies_HS]
+    make_model_maps: false       # set true to generate individual-model maps
+    make_comparison_maps: false  # set true for the fixed three-model comparison
+    comparison_models: [Davies_FAUS, Davies_VAUS, Davies_HS]  # (not read by v13; fixed in code)
+    comparison:
+      make_difference_maps: true  # when make_comparison_maps is true
+      make_relative_height_difference_maps: false
     green_law_separate: true      # (not read by v13; GL/non-GL always separate)
   map_extent:
     xmin: 0
