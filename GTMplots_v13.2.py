@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-GTMplots_v13.py -VRESION 1.3.0 29-09-2026
+GTMplots_v1.3.2.py -VERSION 1.3.0 29-09-2026 --> VERSION 1.3.2 26-10-2026
 ===============
 
 Simplified tsunami hazard-curve summation, curve plotting and map plotting.
+Netcdf / xml version with plotting.
 
 Workflow
 --------
@@ -244,7 +245,14 @@ def find_subduction_files(model_dir: Path) -> list[tuple[str, Path, Path]]:
     return found
 
 
+# FEAT-02: optional direct input for an already-summed NetCDF. When set, the
+# plotting stages read this file directly and do not create an output/summed_curves folder.
+SUMMED_NETCDF_OVERRIDE: dict[str, Path] = {}
+
+
 def summed_path(output_dir: Path, model: str) -> Path:
+    if model in SUMMED_NETCDF_OVERRIDE:
+        return SUMMED_NETCDF_OVERRIDE[model]
     return output_dir / "summed_curves" / f"{safe_name(model)}_summed_hazard_curves.nc"
 
 
@@ -437,6 +445,8 @@ def plot_curve(
         plt.close(fig); return
 
     ax.set_xscale("log"); ax.set_yscale("log")
+    # FEAT-02: identify the POI directly in each curve figure title.
+    ax.set_title(f"POI: {poi}", fontsize=14, fontweight="normal", pad=10)
     ax.set_xlabel("Tsunami Maximum Amplitude (m)",fontsize=13)
     ax.set_ylabel(f"Probability of Exceedance (PoE) in {exposure_years:g} years",fontsize=13)
     ax.grid(True,which="major",linestyle="-",linewidth=0.6,alpha=0.35)
@@ -2000,8 +2010,10 @@ def main():
     print()
 
     # 1. SUM
-    # FEAT-02: expose the supplied summed NetCDF at the conventional path used by
-    # load_summed(). This leaves all plotting/XML/map functions unchanged.
+    # FEAT-02: read the supplied summed NetCDF directly, without creating a
+    # summed_curves output folder or a symbolic link. The original plotting
+    # functions continue to use summed_path()/load_summed() as before.
+    using_external_sum = bool(args.summed_netcdf)
     if args.summed_netcdf:
         if not args.skip_summation:
             raise SystemExit("FEAT-02: use --summed-netcdf together with --skip-summation.")
@@ -2011,21 +2023,8 @@ def main():
         if not source_nc.is_file():
             raise SystemExit(f"FEAT-02: summed NetCDF not found: {source_nc}")
         model_name = next(iter(models))
-        summed_dir = outdir / "summed_curves"
-        summed_dir.mkdir(parents=True, exist_ok=True)
-        target_nc = summed_path(outdir, model_name)
-        if target_nc.exists() or target_nc.is_symlink():
-            if target_nc.resolve() == source_nc:
-                pass  # Already connected to the requested file.
-            else:
-                raise SystemExit(
-                    f"FEAT-02: refusing to replace existing summed file/link: {target_nc}. "
-                    "Choose a new output.directory or remove that file/link manually."
-                )
-        else:
-            target_nc.symlink_to(source_nc)
-        print(f"[FEAT-02] Using existing summed NetCDF: {source_nc}")
-        print(f"[FEAT-02] Plotting reads: {target_nc} (symbolic link; no NetCDF copy or summation).")
+        SUMMED_NETCDF_OVERRIDE[model_name] = source_nc
+        print(f"[FEAT-02] Using existing summed NetCDF directly: {source_nc}")
 
     if not args.skip_summation:
         print("========== 1. SUMMATION ==========")
@@ -2036,14 +2035,21 @@ def main():
         run_summation(models, outdir, allowed_pois=allowed_pois, use_nogl=use_nogl, use_gl=use_gl)
     else:
         print("========== 1. SUMMATION: SKIPPED ==========")
-        print(f"Using existing: {outdir / 'summed_curves'}")
+        if not using_external_sum:
+            print(f"Using existing: {outdir / 'summed_curves'}")
 
     if args.write_csv:
         print("========== NEAM TABLES ==========")
         write_neam_tables(models, outdir, coords, families, poe_probabilities)
 
-    print("========== XML HAZARD CURVES ==========")
-    write_xml_outputs(models, outdir, coords, families, exposure_years)
+    # Keep the established XML export for the original workflow. When an
+    # external summed NetCDF is supplied (FEAT-02), only the requested plotting
+    # products are produced: diagnostics, curves and maps.
+    if not using_external_sum:
+        print("========== XML HAZARD CURVES ==========")
+        write_xml_outputs(models, outdir, coords, families, exposure_years)
+    else:
+        print("[FEAT-02] XML export skipped; output is limited to diagnostics, curves and maps.")
 
     # 2. CURVES
     if not args.skip_curves:
