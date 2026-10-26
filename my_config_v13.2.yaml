@@ -1,0 +1,96 @@
+# =======================================================================================================
+# This .yaml has de arguments needed for teh entiere pipeline. From summation to plotting.              #
+# List of changes Oct 25, 2026. FEAT-02: one script + one YAML controls summation, XML and curve plots. #
+# To calculate sums from source NetCDFs: summation.enabled: true and input_netcdf: null.                #
+# Important for plotting:                                                                               #
+#                      reuse an existing aggregate use: summation.enabled: false and set input_netcdf.  #
+# This file controls if you need 1, 5 or 22K POIs: POI_lon_lat_ID_notab_CUT.txt                         #
+# =======================================================================================================
+# So,
+# FEAT-02 added, allows plotting an already-summed NetCDF
+# The existing summed NetCDF path is supplied on the command line, not here.
+# Example:
+#   python3 GTMplots_v13.2.py \
+#       --config my_config_v13.2.yaml \
+#       --skip-summation --summed-netcdf /path/to/PTHA_summed_hazard_curves.nc
+# The other two converter scripts in this bundle remain unchanged and can
+# still be run independently with their original command-line arguments.
+# In next step all pipeline can be controled from this yaml ...if needed
+# =======================================================================================================
+# Each model = a folder with hazard_curves_<subduction>_nogl.nc and _gl.nc (from csv_to_netcdf.py)
+models:
+  PTHA: "PTHA_summed_hazard_curves.nc"
+  #PTHA: "/leonardo/pub/userexternal/vmagni00/GTM_PTHA_allsubd_nc/"
+
+# The ONLY POI file the script reads (headerless: lon, lat, POI, extra)
+#poi_coordinates: "/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots/POI_lon_lat_ID_depth.txt"
+poi_coordinates: "POI_lon_lat_ID_notab_CUT.txt"
+
+output:
+  directory: "/leonardo/pub/userexternal/vmagni00/GTM_PTHA_out_eposformat"
+  directory: "GTM_PTHA_plots"
+
+hazard:
+  thresholds_m: [1, 3, 5, 10]
+  arp_years: [100, 500, 1000]
+  exposure_period_years: 50
+  # PoE 1E+00 is omitted: it implies ARP 0 and an infinite target rate, so the curve inversion cannot return a finite MIH.
+  poe_probabilities_50yr: [5.0e-1, 2.0e-1, 1.0e-1, 5.0e-2, 2.0e-2, 1.0e-2, 5.0e-3, 2.0e-3, 1.0e-3, 5.0e-4, 2.0e-4, 1.0e-4, 5.0e-5, 2.0e-5]
+
+processing:
+  families: [rate, variable_mu]
+  green_law:            # applies to summation, curves AND maps (produce_non_gl: false = GL only)
+    enabled: true
+    produce_non_gl: false
+    produce_gl: true
+  expected_pois: 21893    # only triggers a warning if the POI count differs, now will be about 25K!
+  only_coordinate_pois: true   # (not read by v13; always true in practice)
+
+plotting:
+  dpi: 150              # curves and maps
+  figure_format: png    # (not read by v13; always png)
+  curves:               # (all six statistics always plotted)
+    loglog: true
+    show_mean: true
+    show_median: true
+    show_p16: true
+    show_p84: true
+    show_ci: true
+    statistics: [mean, upper_ci, lower_ci, median, p16, p84]
+    x_label: Tsunami Maximum Amplitude (m)
+    right_axis: Average Return Period (ARP, years)
+  maps:
+    scatter_size: 24
+    zero_point_size: 14
+    height_vmin_m: 0.1
+    height_vmax_m: 10
+    height_colormap: imola        # imola | roma (needs cmcrameri)
+    height_discrete_levels: 12
+    height_colorbar_ticks_m: [0.1, 0.2, 0.3, 0.5, 0.7, 1, 1.5, 2, 3, 5, 7, 10]
+    poe_colormap: viridis
+    poe_vmin: 0.0001
+    poe_vmax: 1.0
+    make_model_maps: false
+    make_comparison_maps: false
+    comparison_models: [Davies_FAUS, Davies_VAUS, Davies_HS]
+    green_law_separate: true      # (not read by v13; GL/non-GL always separate)
+  map_extent:
+    xmin: 0
+    xmax: 360
+    ymin: -75
+    ymax: 75
+  map_ticks:                      # NEW in v13 (replaces the batlow script)
+    lon_major_deg: 30             # former batlow script used 60
+    lat_major_deg: 15             # former batlow script used 30
+    lon_minor_deg: 10
+    lat_minor_deg: 5              # former batlow script used 10
+  basemap:
+    enabled: true                 # (not read by v13; used if Basemap is installed)
+
+input:                            # (not read by v13; loader is positional)
+  coordinate_format: headerless_lon_lat_poi_extra
+  coordinate_columns:
+    longitude: 0
+    latitude: 1
+    poi: 2
+    extra_ignored: 3
