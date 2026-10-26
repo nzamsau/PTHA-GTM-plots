@@ -3,8 +3,8 @@
 GTMplots_v13_NC.py
 ==================
 
-Simplified tsunami hazard-curve summation, curve plotting and map plotting.but most updated has been done by Valentina M.
-This is an attemp to use netcdf formats, 
+Simplified tsunami hazard-curve summation, curve plotting and map plotting.
+This is an attemp to use netcdf formats, but most updated has been done by Valentina M.
 
 Workflow
 --------
