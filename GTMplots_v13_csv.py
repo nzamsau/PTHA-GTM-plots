@@ -4,6 +4,7 @@ GTMplots_v13.py -VRESION 1.3.0 29-09-2026
 ===============
 
 Simplified tsunami hazard-curve summation, curve plotting and map plotting.
+This is the original version - csv used in presentation before 29-09-2026
 
 Workflow
 --------
