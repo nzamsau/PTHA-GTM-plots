@@ -43,11 +43,9 @@ Usage
 -----
 All settings live in the YAML file; the command line only selects stages.
 
-    python3 GTMplots_v13.py --config config_v13.yaml                 # all stages
-    python3 GTMplots_v13.py --config config_v13.yaml \
-        --skip-curves --skip-maps                                     # summation only
-    python3 GTMplots_v13.py --config config_v13.yaml \
-        --skip-summation                                              # reuse sums
+    python3 GTMplots_v13.2.py --config config_v13.2.yaml                                      # all stages
+    python3 GTMplots_v13.2.py --config config_v13.2.yaml --skip-curves --skip-maps            # summation only
+    python3 GTMplots_v13.2.py --config my_config_v13.2.yaml  --skip-summation  --summed-netcdf PTHA_summed_hazard_curves.nc   # reuse sums file
 
 Colormap (plotting.maps.height_colormap) and map tick spacing
 (plotting.map_ticks) are set in YAML. imola and roma are supported
@@ -449,14 +447,39 @@ def plot_curve(
     ax.set_title(f"POI: {poi}", fontsize=14, fontweight="normal", pad=10)
     ax.set_xlabel("Tsunami Maximum Amplitude (m)",fontsize=13)
     ax.set_ylabel(f"Probability of Exceedance (PoE) in {exposure_years:g} years",fontsize=13)
+
+    # FEAT-03: show readable logarithmic tsunami-amplitude ticks, clipped to
+    # the actual amplitude range represented by this POI.
+    amplitude_ticks = np.array(
+        [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0],
+        dtype=float,
+    )
+    amplitude_ticks = amplitude_ticks[
+        (amplitude_ticks >= np.nanmin(xp)) & (amplitude_ticks <= np.nanmax(xp))
+    ]
+    if len(amplitude_ticks):
+        ax.set_xticks(amplitude_ticks)
+        ax.set_xticklabels([f"{v:g}" for v in amplitude_ticks])
+
     ax.grid(True,which="major",linestyle="-",linewidth=0.6,alpha=0.35)
     ax.grid(True,which="minor",linestyle="-",linewidth=0.35,alpha=0.18)
+
+    # FEAT-03: derive right-axis tick positions from the same PoE<->ARP
+    # relationship used by the plotted left axis. Setting the twin-axis
+    # limits after the left-axis limits keeps labels at the corresponding
+    # PoE positions; discard ticks outside the visible y-range.
     ax2=ax.twinx()
-    arp_ticks=np.array([100,500,1000,2000,5000,10000,20000,50000,100000],dtype=float)
+    arp_ticks=np.array([100,200,500,1000,2000,5000,10000,20000,50000,100000],dtype=float)
     arp_poe=-np.expm1(-exposure_years/arp_ticks)
-    good_ticks=np.isfinite(arp_poe)&(arp_poe>0)&(arp_poe<1)
-    ax2.set_yscale("log"); ax2.set_ylim(ax.get_ylim())
-    ax2.set_yticks(arp_poe[good_ticks]); ax2.set_yticklabels([f"{int(v):,}" for v in arp_ticks[good_ticks]])
+    ax2.set_yscale("log")
+    ax2.set_ylim(ax.get_ylim())
+    ylo, yhi = sorted(ax.get_ylim())
+    good_ticks=(
+        np.isfinite(arp_poe) & (arp_poe > 0) & (arp_poe < 1)
+        & (arp_poe >= ylo) & (arp_poe <= yhi)
+    )
+    ax2.set_yticks(arp_poe[good_ticks])
+    ax2.set_yticklabels([f"{int(v):,}" for v in arp_ticks[good_ticks]])
     ax2.set_ylabel("Average Return Period (ARP, years)",fontsize=13,rotation=270,labelpad=22)
     handles,labels=ax.get_legend_handles_labels()
     if handles: ax.legend(handles,labels,loc="lower left",fontsize=9,frameon=True)

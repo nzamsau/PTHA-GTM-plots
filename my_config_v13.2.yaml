@@ -27,7 +27,7 @@ models:
 poi_coordinates: "POI_lon_lat_ID_notab_CUT.txt"
 
 output:
-  directory: "/leonardo/pub/userexternal/vmagni00/GTM_PTHA_out_eposformat"
+  #directory: "/leonardo/pub/userexternal/vmagni00/GTM_PTHA_out_eposformat"
   directory: "GTM_PTHA_plots"
 
 hazard:
@@ -66,12 +66,12 @@ plotting:
     height_vmax_m: 10
     height_colormap: imola        # imola | roma (needs cmcrameri)
     height_discrete_levels: 12
-    height_colorbar_ticks_m: [0.1, 0.2, 0.3, 0.5, 0.7, 1, 1.5, 2, 3, 5, 7, 10]
+    height_colorbar_ticks_m: [0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 1.5, 2, 3, 4, 5, 7, 10] # FEAT-03: denser tsunami-height colorbar ticks
     poe_colormap: viridis
     poe_vmin: 0.0001
     poe_vmax: 1.0
-    make_model_maps: false
-    make_comparison_maps: false
+    make_model_maps: true
+    make_comparison_maps: true
     comparison_models: [Davies_FAUS, Davies_VAUS, Davies_HS]
     green_law_separate: true      # (not read by v13; GL/non-GL always separate)
   map_extent:
