@@ -15,9 +15,9 @@ Workflow
    - Write ONE summed NetCDF per model (summed_curves/<model>_summed_hazard_curves.nc).
      Percentiles combined assuming comonotonic source zones
 
-   - Also write the GL hazard curves (PoE vs MIH) as XML, one file per model,
+   - Also write GL MIH at the 15 reference PoE targets as XML, one file per model,
      family and statistic (mean, median, p16, p84, CI25, CI975):
-     xml_output/<model>/GTM_PTHA-<family>-<stat>.xml (tsunamiName="GTHM26";
+     xml_output/<model>/GTHM26-<family>-<stat>.xml (tsunamiName="GTHM26";
      family "rate" is named constant_mu in the file names).
 
 2) CURVES
@@ -787,9 +787,14 @@ def write_neam_tables(models, outdir, coordinates, families, poe_probabilities):
 
 # One XML hazard-curve file per statistic: (curve key, file tag, hazardCurveField attributes).
 XML_TSUNAMI_NAME = "GTHM26"
-XML_FILE_PREFIX = "GTM_PTHA"
+XML_FILE_PREFIX = "GTHM26"
 XML_FAMILY_LABELS = {"rate": "constant_mu"}
 XML_HAZARD_MODELS = {"rate": "Davies_HS_constant_mu", "variable_mu": "Davies_HS_variable_mu"}
+XML_POE_LEVELS = (
+    "1.0 0.5 0.2 0.1 0.05 0.02 0.01 0.005 0.002 0.001 "
+    "0.0005 0.0002 0.0001 0.00005 0.00002"
+)
+XML_POE_PROBABILITIES = tuple(float(value) for value in XML_POE_LEVELS.split())
 XML_STATISTICS = (
     ("mean", "mean", {"statistics": "mean"}),
     ("median", "median", {"percentileValue": "50", "statistics": "percentile"}),
@@ -800,26 +805,27 @@ XML_STATISTICS = (
 )
 
 
-def write_hazard_xml(path: Path, attrs: dict, mih, poe, sites, exposure_years: float, stamp: str,
+def write_hazard_xml(path: Path, attrs: dict, mih, sites, exposure_years: float, stamp: str,
                      hazard_model: str):
-    """Write one TSUMAPS-style hazardResult XML. poe has shape (n_sites, n_mih); sites are (lat, lon)."""
+    """Write reference-style MIH at fixed PoEs; sites are (code, lat, lon)."""
     field_attrs = "".join(f' {k}="{escape(v)}"' for k, v in attrs.items())
-    iml = " ".join(f"{v:.10g}" for v in mih)
     tmp = path.with_suffix(".xml.tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write('<?xml version="1.0" ?>\n<hazardResult>\n')
+        fh.write('<?xml version="1.0" encoding="utf-8"?>\n<hazardResult>\n')
         fh.write(f'  <file_version date="{stamp}"/>\n')
-        fh.write(f'  <tsunami tsunamiName="{escape(XML_TSUNAMI_NAME)}"/>\n')
         fh.write(f'  <hazardModel Model="ALL">{escape(hazard_model)}</hazardModel>\n')
         fh.write(f'  <timeterm deltaT="{exposure_years:g}yr"/>\n')
+        fh.write(f'  <tsunami tsunamiName="{escape(XML_TSUNAMI_NAME)}"/>\n')
         fh.write(f"  <hazardCurveField{field_attrs}>\n")
-        fh.write(f'    <IML IMT="MIH">{iml}</IML>\n')
-        for (lat, lon), values in zip(sites, poe):
+        fh.write(f'    <IML IMT="POE">{XML_POE_LEVELS}</IML>\n')
+        for (code, lat, lon), values in zip(sites, mih):
+            heights = " ".join(repr(float(v)) if np.isfinite(v) else "None" for v in values)
             fh.write(
-                "    <HCNode>\n      <site>\n        <gmlPoint>\n"
+                "    <HCNode>\n      <site>\n"
+                f"        <code>{escape(str(code))}</code>\n        <gmlPoint>\n"
                 f"          <gmlpos>{lat!r} {lon!r}</gmlpos>\n"
                 "        </gmlPoint>\n      </site>\n      <hazardCurve>\n"
-                f"        <poE>{' '.join(repr(v) for v in values.tolist())}</poE>\n"
+                f"        <MIH>{heights}</MIH>\n"
                 "      </hazardCurve>\n    </HCNode>\n"
             )
         fh.write("  </hazardCurveField>\n</hazardResult>\n")
@@ -827,7 +833,7 @@ def write_hazard_xml(path: Path, attrs: dict, mih, poe, sites, exposure_years: f
 
 
 def write_xml_outputs(models, outdir, coordinates, families, exposure_years):
-    """Write GL hazard curves (PoE vs MIH) as XML: one file per model, family and statistic."""
+    """Write GL MIH at reference PoEs: one XML per model, family and statistic."""
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     coordinates = coordinates.drop_duplicates("poi", keep="first")
 
@@ -839,7 +845,10 @@ def write_xml_outputs(models, outdir, coordinates, families, exposure_years):
         if selected.empty:
             raise SystemExit(f"{model}: no coordinate POI found in the summed curves.")
         rows = [index[poi] for poi in selected["poi"]]
-        sites = [(float(lat), float(lon)) for lat, lon in zip(selected["lat"], selected["lon"])]
+        sites = [
+            (poi, float(lat), float(lon))
+            for poi, lat, lon in zip(selected["poi"], selected["lat"], selected["lon"])
+        ]
         model_dir = outdir / "xml_output" / safe_name(model)
         model_dir.mkdir(parents=True, exist_ok=True)
 
@@ -847,10 +856,14 @@ def write_xml_outputs(models, outdir, coordinates, families, exposure_years):
             cols = family_columns(family, gl=True)
             for statistic, tag, attrs in XML_STATISTICS:
                 rates = np.asarray(summed.data[cols[statistic]], dtype=float)[rows]
-                poe = rate_to_poe(rates, exposure_years)
+                mih = [
+                    [height_at_poe(summed.x, rate, poe, exposure_years)
+                     for poe in XML_POE_PROBABILITIES]
+                    for rate in rates
+                ]
                 label = XML_FAMILY_LABELS.get(family, family)
                 path = model_dir / f"{XML_FILE_PREFIX}-{safe_name(label)}-{tag}.xml"
-                write_hazard_xml(path, attrs, summed.x, poe, sites, exposure_years, stamp,
+                write_hazard_xml(path, attrs, mih, sites, exposure_years, stamp,
                                  XML_HAZARD_MODELS.get(family, family))
                 print(f"[XML] {model} | {family} | GL | {tag} ({len(sites)} POIs) -> {path}")
 

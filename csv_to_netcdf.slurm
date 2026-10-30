@@ -20,9 +20,9 @@ source /leonardo_work/DTGEO_T1_2/VMg_runPTHA/env-ptha
 set -eu
 
 WORKDIR="/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots"
-CSV_ROOT="/leonardo_scratch/large/userexternal/vmagni00"
+CSV_ROOT="/leonardo_scratch/large/userexternal/vmagni00/GEBCO/"
 POI_FILE="$WORKDIR/POI_lon_lat_ID.txt"
-OUTDIR="/leonardo_scratch/fast/DTGEO_T1_2/GTM_PTHA_nc"
+OUTDIR="/leonardo_work/DTGEO_T1_2/GTM_PTHA_output_VMg_Oct2026/GEBCO_output/all_out_netcdf_GEBCO"
 SUBDUCTION="${SUBDUCTION:-seram}"
 
 export OMP_NUM_THREADS=1
