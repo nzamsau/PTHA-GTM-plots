@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-GTMplots_v1.3.2.py -VERSION 1.3.0 29-09-2026 --> VERSION 1.3.2 26-10-2026
+GTMplots -VERSION 1.3.0 29-09-2026 --> VERSION 1.3.2 26-10-2026
 ===============
 
 Simplified tsunami hazard-curve summation, curve plotting and map plotting.
@@ -55,6 +55,11 @@ POI coordinate CSV
 ------------------
 Headerless, positional columns (comma-, tab- or space-separated):
     col 0 = longitude, col 1 = latitude, col 2 = POI id, col 3 = depth (optional)
+# ===================================================================================================================================================== #
+  Authors: Natalia Zamora (natalia.zamora@bsc.es)
+           Valentina Magni (valentina.magni@ngi.no)
+# ===================================================================================================================================================== #
+
 """
 
 from __future__ import annotations
