@@ -9,7 +9,11 @@ works after a summation run that used the SAME output.directory.
 
 Colormap: set plotting.maps.height_colormap to imola or roma (needs cmcrameri).
 To keep imola and roma results side by side, use two YAML copies with
-different output.directory values; otherwise the second run overwrites maps.
+different output.directory values, or set output.prefix ("folder/name") in the
+YAML: plots then go to <output.directory>/<folder>/ with file names starting
+"<name>_" and the shared summed_curves/ is reused without links.
+XML is written only when summation runs (or with --write-xml), so plot-only
+runs (--skip-summation) never rewrite xml_output/.
 
 
 (a) LAPTOP  (paths in config_v13.yaml point to the laptop's Dropbox)

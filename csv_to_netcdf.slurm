@@ -6,7 +6,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=16G
-#SBATCH --account=GeoIn_PTHAWEST
+#SBATCH --account=GeoIn_CHIThA
 #SBATCH --partition=boost_usr_prod
 #
 # Create logs/ BEFORE submitting. Choose the subduction at submit time (ALL = every subfolder of CSV_ROOT):

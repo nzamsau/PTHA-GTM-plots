@@ -5,9 +5,11 @@
 #SBATCH --time=03:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
-#SBATCH --mem=64G
-#SBATCH --account=GeoIn_PTHAWEST
-#SBATCH --partition=boost_usr_prod
+##SBATCH --mem=64G
+#SBATCH --account=GeoIn_CHIThA
+##SBATCH --partition=boost_usr_prod
+#SBATCH --partition=lrd_all_serial
+#SBATCH --qos=normal
 #
 # Create logs/ BEFORE submitting (SLURM opens the log files # before this script runs):
 #     cd /PATH/TO/GTMplots_v13 && mkdir -p logs && sbatch GTMplots_v13.slurm

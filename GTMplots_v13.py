@@ -17,8 +17,9 @@ Workflow
 
    - Also write GL MIH at the 15 reference PoE targets as XML, one file per model,
      family and statistic (mean, median, p16, p84, CI25, CI975):
-     xml_output/<model>/GTHM26-<family>-<stat>.xml (tsunamiName="GTHM26";
-     family "rate" is named constant_mu in the file names).
+     <output.directory>/GTHM26-<family>-<stat>.xml (tsunamiName="GTHM26";
+     family "rate" is named constant_mu in the file names; with several
+     models the file name is prefixed by "<model>_").
 
 2) CURVES
    - Plot non-GL and GL separately.
@@ -46,7 +47,11 @@ All settings live in the YAML file; the command line only selects stages.
     python3 GTMplots_v13.py --config config_v13.yaml \
         --skip-curves --skip-maps                                     # summation only
     python3 GTMplots_v13.py --config config_v13.yaml \
-        --skip-summation                                              # reuse sums
+        --skip-summation                                              # reuse sums (no XML rewrite)
+
+XML is written only together with summation (or with --write-xml). Plot
+products go to <output.directory>/<folder>/ with file names prefixed by <name>_
+when output.prefix is "folder/name" in the YAML.
 
 Colormap (plotting.maps.height_colormap) and map tick spacing
 (plotting.map_ticks) are set in YAML. imola and roma are supported
@@ -145,6 +150,32 @@ MODEL_ORDER = ["Davies_FAUS", "Davies_VAUS", "Davies_HS"]
 
 def safe_name(value) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value)).strip("_")
+
+
+def split_plot_prefix(value) -> tuple[Path, str]:
+    """Split YAML output.prefix ("folder/name" or "name") into (subfolder, file prefix).
+
+    The folder is created under output.directory and holds the plot products
+    (maps, curves, diagnostics); the name is prepended to every plot file name.
+    """
+    text = str(value or "").strip().replace("\\", "/")
+    if not text:
+        return Path(), ""
+    if text.startswith("/") or ".." in text.split("/"):
+        raise SystemExit(
+            f"output.prefix must be a relative 'folder/name' without '..': {value!r}"
+        )
+    parts = [safe_name(p) for p in text.split("/") if p and p != "."]
+    parts = [p for p in parts if p]
+    if text.endswith("/"):
+        return Path(*parts), ""
+    return Path(*parts[:-1]), parts[-1] if parts else ""
+
+
+def _prefixed_output(output: Path, cfg: dict) -> Path:
+    """Prepend the configured file prefix (set by run_maps) to a plot file name."""
+    prefix = cfg.get("_file_prefix", "")
+    return output.with_name(f"{prefix}_{output.name}") if prefix else output
 
 
 def normalize_poi(value) -> str | None:
@@ -249,11 +280,17 @@ def summed_path(output_dir: Path, model: str) -> Path:
 
 
 def sum_model(model: str, model_dir: Path, output_dir: Path, allowed_pois=None,
-              use_nogl: bool = True, use_gl: bool = True) -> Path:
+              use_nogl: bool = True, use_gl: bool = True,
+              families: list[str] | None = None) -> Path:
     """Sum all subduction files into ONE hazard curve per POI (one NetCDF per model).
 
     use_nogl / use_gl select which branch's files are read and written.
     """
+    families = ["rate", "variable_mu"] if families is None else families
+    if not families:
+        raise ValueError("Select at least one family for summation")
+    nogl_columns = [column for family in families for column in family_columns(family, False).values()]
+    gl_columns = [column for family in families for column in family_columns(family, True).values()]
     subs = find_subduction_files(model_dir)
     print(f"[SUM] {model}: {len(subs)} subductions: {', '.join(s[0] for s in subs)}")
     print(f"[SUM] {model}: branches: {'non-GL ' if use_nogl else ''}{'GL' if use_gl else ''}")
@@ -264,7 +301,7 @@ def sum_model(model: str, model_dir: Path, output_dir: Path, allowed_pois=None,
 
     for name, nogl, gl in subs:
         counted = False
-        for path, columns, wanted in ((nogl, _NOGL_COLUMNS, use_nogl), (gl, _GL_COLUMNS, use_gl)):
+        for path, columns, wanted in ((nogl, nogl_columns, use_nogl), (gl, gl_columns, use_gl)):
             if not wanted:
                 continue
             with netCDF4.Dataset(path) as ds:
@@ -324,9 +361,11 @@ def sum_model(model: str, model_dir: Path, output_dir: Path, allowed_pois=None,
 
 
 def run_summation(models: dict[str, Path], outdir: Path, allowed_pois=None,
-                  use_nogl: bool = True, use_gl: bool = True) -> None:
+                  use_nogl: bool = True, use_gl: bool = True,
+                  families: list[str] | None = None) -> None:
     for model, model_dir in models.items():
-        sum_model(model, model_dir, outdir, allowed_pois=allowed_pois, use_nogl=use_nogl, use_gl=use_gl)
+        sum_model(model, model_dir, outdir, allowed_pois=allowed_pois,
+                  use_nogl=use_nogl, use_gl=use_gl, families=families)
 
 
 @dataclass
@@ -349,12 +388,15 @@ def load_summed(output_dir: Path, model: str) -> SummedCurves:
         )
 
 
-def require_branch(summed: SummedCurves, gl: bool, model: str) -> None:
-    cols = _GL_COLUMNS if gl else _NOGL_COLUMNS
+def require_branch(summed: SummedCurves, gl: bool, model: str,
+                   families: list[str] | None = None) -> None:
+    families = ["rate", "variable_mu"] if families is None else families
+    cols = [column for family in families for column in family_columns(family, gl).values()]
     if any(c not in summed.data for c in cols):
         raise SystemExit(
-            f"{model}: the summed file has no {'GL' if gl else 'non-GL'} columns. "
-            f"Enable that branch in processing.green_law and rerun the summation."
+            f"{model}: the summed file is missing required {'GL' if gl else 'non-GL'} "
+            f"columns for {', '.join(families)}. Check processing.families and "
+            f"processing.green_law and rerun the summation."
         )
 
 
@@ -384,7 +426,7 @@ def family_columns(family: str, gl: bool) -> dict[str, str]:
 def plot_curve(
     poi: str, df: pd.DataFrame, output_dir: Path, model: str, family: str, gl: bool,
     dpi: int = 300, exposure_years: float = 50.0, curve_cfg: dict | None = None,
-    diagnostic_rows: list | None = None,
+    diagnostic_rows: list | None = None, file_prefix: str = "",
 ) -> None:
     """Plot all six statistics for one family and GL/non-GL branch."""
     cols=family_columns(family,gl)
@@ -451,14 +493,16 @@ def plot_curve(
     handles,labels=ax.get_legend_handles_labels()
     if handles: ax.legend(handles,labels,loc="lower left",fontsize=9,frameon=True)
     output_dir.mkdir(parents=True,exist_ok=True)
-    out=output_dir/f"{safe_name(poi)}_{family}_{'gl' if gl else 'non_gl'}.png"
+    out=output_dir/f"{file_prefix + '_' if file_prefix else ''}{safe_name(poi)}_{family}_{'gl' if gl else 'non_gl'}.png"
     fig.tight_layout(); fig.savefig(out,dpi=dpi,bbox_inches="tight"); plt.close(fig)
 
 def run_curves(models: dict[str, Path], outdir: Path, families: list[str], dpi: int = 300,
                exposure_years: float = 50.0, green_law_cfg: dict | None = None,
-               curve_cfg: dict | None = None, allowed_pois=None) -> None:
+               curve_cfg: dict | None = None, allowed_pois=None,
+               plot_dir: Path | None = None, file_prefix: str = "") -> None:
     green_law_cfg=green_law_cfg or {}; enabled=green_law_cfg.get("enabled",True)
     make_non_gl=green_law_cfg.get("produce_non_gl",True); make_gl=green_law_cfg.get("produce_gl",True)
+    plot_dir=plot_dir or outdir
     diag=[]
     for model in models:
         summed=load_summed(outdir,model)
@@ -466,13 +510,14 @@ def run_curves(models: dict[str, Path], outdir: Path, families: list[str], dpi: 
         print(f"[CURVES] {model}: plotting {n_sel} selected summed POI curves")
         for family in families:
             for gl in ([False,True] if enabled and make_non_gl and make_gl else ([False] if make_non_gl else ([True] if enabled and make_gl else []))):
-                target=outdir/"curves"/("gl" if gl else "non_gl")/family/safe_name(model)
-                require_branch(summed,gl,model)
+                target=plot_dir/"curves"/("gl" if gl else "non_gl")/family/safe_name(model)
+                require_branch(summed,gl,model,families=[family])
                 for poi,df in iter_summed_curves(summed,allowed_pois):
-                    plot_curve(poi,df,target,model,family,gl,dpi=dpi,exposure_years=exposure_years,curve_cfg=curve_cfg,diagnostic_rows=diag)
-    ddir=outdir/"diagnostics"; ddir.mkdir(parents=True,exist_ok=True)
-    pd.DataFrame(diag).to_csv(ddir/"curve_diagnostics.csv",index=False)
-    print(f"[DIAGNOSTIC] {ddir/'curve_diagnostics.csv'} ({len(diag)} rows)")
+                    plot_curve(poi,df,target,model,family,gl,dpi=dpi,exposure_years=exposure_years,curve_cfg=curve_cfg,diagnostic_rows=diag,file_prefix=file_prefix)
+    ddir=plot_dir/"diagnostics"; ddir.mkdir(parents=True,exist_ok=True)
+    diag_file=ddir/f"{file_prefix + '_' if file_prefix else ''}curve_diagnostics.csv"
+    pd.DataFrame(diag).to_csv(diag_file,index=False)
+    print(f"[DIAGNOSTIC] {diag_file} ({len(diag)} rows)")
 
 
 # =============================================================================
@@ -774,7 +819,7 @@ def write_neam_tables(models, outdir, coordinates, families, poe_probabilities):
 
     for model in models:
         summed = load_summed(outdir, model)
-        require_branch(summed, gl=True, model=model)
+        require_branch(summed, gl=True, model=model, families=families)
         for family in families:
             table = calculate_neam_table(
                 summed, coordinates, family, poe_probabilities,
@@ -839,7 +884,7 @@ def write_xml_outputs(models, outdir, coordinates, families, exposure_years):
 
     for model in models:
         summed = load_summed(outdir, model)
-        require_branch(summed, gl=True, model=model)
+        require_branch(summed, gl=True, model=model, families=families)
         index = {poi: i for i, poi in enumerate(summed.poi)}
         selected = coordinates[coordinates["poi"].isin(index)]
         if selected.empty:
@@ -849,8 +894,9 @@ def write_xml_outputs(models, outdir, coordinates, families, exposure_years):
             (poi, float(lat), float(lon))
             for poi, lat, lon in zip(selected["poi"], selected["lat"], selected["lon"])
         ]
-        model_dir = outdir / "xml_output" / safe_name(model)
-        model_dir.mkdir(parents=True, exist_ok=True)
+        # XML files go directly in the output directory; with several models the
+        # model name is prepended so files are not overwritten.
+        model_tag = f"{safe_name(model)}_" if len(models) > 1 else ""
 
         for family in families:
             cols = family_columns(family, gl=True)
@@ -862,7 +908,7 @@ def write_xml_outputs(models, outdir, coordinates, families, exposure_years):
                     for rate in rates
                 ]
                 label = XML_FAMILY_LABELS.get(family, family)
-                path = model_dir / f"{XML_FILE_PREFIX}-{safe_name(label)}-{tag}.xml"
+                path = outdir / f"{model_tag}{XML_FILE_PREFIX}-{safe_name(label)}-{tag}.xml"
                 write_hazard_xml(path, attrs, mih, sites, exposure_years, stamp,
                                  XML_HAZARD_MODELS.get(family, family))
                 print(f"[XML] {model} | {family} | GL | {tag} ({len(sites)} POIs) -> {path}")
@@ -1251,6 +1297,7 @@ def plot_metric_map(
     ax.set_xlabel("")
     ax.set_ylabel("")
 
+    output = _prefixed_output(output, cfg)
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.tight_layout()
     fig.savefig(output, dpi=int(cfg.get("plotting", {}).get("dpi", 300)), bbox_inches="tight")
@@ -1455,6 +1502,7 @@ def plot_three_model_comparison(
                 )
                 top.tick_params(labelsize=8, length=3)
 
+    output = _prefixed_output(output, cfg)
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=int(cfg.get("plotting", {}).get("dpi", 300)), bbox_inches="tight")
     plt.close(fig)
@@ -1570,6 +1618,7 @@ def plot_pair_difference_map(
     cbar.set_label(label, fontsize=9)
     cbar.ax.tick_params(labelsize=8)
 
+    output = _prefixed_output(output, cfg)
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=int(cfg.get("plotting", {}).get("dpi", 300)), bbox_inches="tight")
     plt.close(fig)
@@ -1724,9 +1773,13 @@ def run_maps(
     arps: list[float],
     poe_years: float,
     cfg: dict,
+    plot_dir: Path | None = None,
+    file_prefix: str = "",
 ):
+    plot_dir = plot_dir or outdir
     cfg = dict(cfg)
     cfg["poe_years"] = poe_years
+    cfg["_file_prefix"] = file_prefix
 
     gl_cfg = yaml_get(cfg, "processing", "green_law", default={}) or {}
     gl_branches = []
@@ -1746,7 +1799,7 @@ def run_maps(
 
             for model in models:
                 summed = summed_by_model[model]
-                require_branch(summed, gl, model)
+                require_branch(summed, gl, model, families=[family])
 
                 metrics = calculate_metrics(
                     model,
@@ -1769,7 +1822,7 @@ def run_maps(
                     run_single_model_maps(
                         model,
                         metrics,
-                        outdir,
+                        plot_dir,
                         family,
                         gl,
                         thresholds,
@@ -1782,7 +1835,7 @@ def run_maps(
                 continue
             run_comparison_maps(
                 metric_tables,
-                outdir,
+                plot_dir,
                 family,
                 gl,
                 thresholds,
@@ -1896,6 +1949,13 @@ def main():
         help="Also write the NEAM-style MIH-at-PoE CSV tables (slow, off by default).",
     )
 
+    parser.add_argument(
+        "--write-xml",
+        action="store_true",
+        help="Also write the XML exports when summation is skipped "
+             "(XML is otherwise written only together with summation).",
+    )
+
     args = parser.parse_args()
 
     cfg = load_yaml_config(args.config)
@@ -1908,6 +1968,13 @@ def main():
         )
     ).expanduser().resolve()
     outdir.mkdir(parents=True, exist_ok=True)
+
+    # Plot products (maps, curves, diagnostics) go to <outdir>/<folder>/ and
+    # get the file-name prefix; summed_curves/ and the XML files stay in outdir.
+    plot_subdir, file_prefix = split_plot_prefix(
+        yaml_get(cfg, "output", "prefix", default="")
+    )
+    plot_dir = outdir / plot_subdir
 
     models = {
         str(model): Path(path).expanduser().resolve()
@@ -1997,6 +2064,7 @@ def main():
     print("=" * 72)
     print(f"[CONFIG] {Path(args.config).resolve()}")
     print(f"[OUTPUT] {outdir}")
+    print(f"[PLOT PREFIX] folder={plot_subdir or '.'} name={file_prefix or '-'}")
     print(f"[MODELS] {', '.join(models.keys())}")
     print(f"[FAMILIES] {', '.join(families)}")
     print(f"[EXPOSURE] {exposure_years:g} years")
@@ -2012,7 +2080,8 @@ def main():
         use_nogl = bool(green_law_cfg.get("produce_non_gl", True))
         if not (use_gl or use_nogl):
             raise SystemExit("processing.green_law: both GL and non-GL are disabled.")
-        run_summation(models, outdir, allowed_pois=allowed_pois, use_nogl=use_nogl, use_gl=use_gl)
+        run_summation(models, outdir, allowed_pois=allowed_pois,
+                  use_nogl=use_nogl, use_gl=use_gl, families=families)
     else:
         print("========== 1. SUMMATION: SKIPPED ==========")
         print(f"Using existing: {outdir / 'summed_curves'}")
@@ -2021,8 +2090,11 @@ def main():
         print("========== NEAM TABLES ==========")
         write_neam_tables(models, outdir, coords, families, poe_probabilities)
 
-    print("========== XML HAZARD CURVES ==========")
-    write_xml_outputs(models, outdir, coords, families, exposure_years)
+    if not args.skip_summation or args.write_xml:
+        print("========== XML HAZARD CURVES ==========")
+        write_xml_outputs(models, outdir, coords, families, exposure_years)
+    else:
+        print("========== XML HAZARD CURVES: SKIPPED (summation skipped; use --write-xml) ==========")
 
     # 2. CURVES
     if not args.skip_curves:
@@ -2036,6 +2108,8 @@ def main():
             green_law_cfg=green_law_cfg,
             curve_cfg=curve_cfg,
             allowed_pois=allowed_pois,
+            plot_dir=plot_dir,
+            file_prefix=file_prefix,
         )
 
     # 3 + 4. MAPS
@@ -2056,10 +2130,14 @@ def main():
             arps,
             exposure_years,
             cfg,  # full YAML: plotting.maps, map_extent, map_ticks, dpi
+            plot_dir=plot_dir,
+            file_prefix=file_prefix,
         )
 
     print("\n[DONE] GTMplots_v13 workflow completed.")
     print(f"[OUT] {outdir}")
+    if plot_dir != outdir or file_prefix:
+        print(f"[PLOTS] {plot_dir} (file prefix: {file_prefix or '-'})")
 
 
 if __name__ == "__main__":

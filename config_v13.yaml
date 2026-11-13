@@ -13,6 +13,10 @@ poi_coordinates: "/PATH/POI_lon_lat_ID_depth.txt"
 
 output:
   directory: "/PATH/TO/MAIN/DIR/GTMplots_v13_out"
+  # Optional "folder/name" (or just "name"). Plots (maps, curves, diagnostics) go to
+  # <directory>/<folder>/ and every plot file name starts with "<name>_".
+  # summed_curves/ and the XML files always stay directly in <directory>.
+  prefix: ""
 
 hazard:
   thresholds_m: [1, 3, 5, 10]

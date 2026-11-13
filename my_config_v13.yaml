@@ -8,22 +8,28 @@ models:
 # The ONLY POI file the script reads (headerless: lon, lat, POI, extra)
 #SRTM: POI_lon_lat_ID_depth.txt
 #poi_coordinates: "/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots/POI_lon_lat_ID_depth.txt"
+poi_coordinates: "/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots/POI_lon_lat_ID_depth_Americas_final_GEBCO.txt"
 #GEBCO: POI_lon_lat_ID_depth_GEBCO.txt
-poi_coordinates: "/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots/POI_lon_lat_ID_depth_GEBCO.txt"
+#poi_coordinates: "/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots/POI_lon_lat_ID_depth_GEBCO.txt"
 
 output:
   directory: "/leonardo_work/DTGEO_T1_2/GTM_PTHA_output_VMg_Oct2026/GEBCO_output/all_hazard_aggregation_xml_GEBCO"
+  # Optional "folder/name" (or just "name"). Plots (maps, curves, diagnostics) go to
+  # <directory>/<folder>/ and every plot file name starts with "<name>_".
+  # summed_curves/ and the XML files always stay directly in <directory>; the prefix does not apply to them.
+  # prefix: "americas/americas_subset"
+  prefix: "americas/americas_maps"
 
 hazard:
   thresholds_m: [1, 3, 5, 10]
-  arp_years: [100, 500, 1000]
+  arp_years: [100, 500, 1000, 2500]
   exposure_period_years: 50
   # Used only for the NEAM-style table (must be 0 < PoE < 1: PoE 1 implies an infinite target rate, so no finite MIH).
   # The XML output ignores this list: it uses the fixed XML_POE_LEVELS in GTMplots_v13.py (incl. PoE 1.0, written as "None").
   poe_probabilities_50yr: [5.0e-1, 2.0e-1, 1.0e-1, 5.0e-2, 2.0e-2, 1.0e-2, 5.0e-3, 2.0e-3, 1.0e-3, 5.0e-4, 2.0e-4, 1.0e-4, 5.0e-5, 2.0e-5]
 
 processing:
-  families: [rate, variable_mu]
+  families: [rate]      # Use [rate, variable_mu] to run both families.
   green_law:            # applies to summation, curves AND maps (produce_non_gl: false = GL only)
     enabled: true
     produce_non_gl: false
@@ -55,15 +61,15 @@ plotting:
     poe_colormap: viridis
     poe_vmin: 0.0001
     poe_vmax: 1.0
-    make_model_maps: false
+    make_model_maps: true
     make_comparison_maps: false
     comparison_models: [Davies_FAUS, Davies_VAUS, Davies_HS]
     green_law_separate: true      # (not read by v13; GL/non-GL always separate)
-  map_extent:
-    xmin: 0
-    xmax: 360
-    ymin: -75
-    ymax: 75
+  map_extent:                     # Americas (0-360 longitudes: 190E = 170W, 340E = 20W)
+    xmin: 160                     # original: 0
+    xmax: 345                     # original: 360
+    ymin: -65                     # original: -75
+    ymax: 86                      # original: 75
   map_ticks:                      # NEW in v13 (replaces the batlow script)
     lon_major_deg: 30             # former batlow script used 60
     lat_major_deg: 15             # former batlow script used 30

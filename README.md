@@ -45,7 +45,7 @@ Files must have the same ordered `poi` identifiers and the same `mih_thresholds`
 grid. Each hazard variable has dimensions `(station, mih_thresholds)` and contains
 annual exceedance rates, not PoEs.
 
-Each branch needs six statistics for each of two families:
+Each enabled branch needs six statistics for each selected family:
 
 | Statistic | Constant-mu variable | Variable-mu variable |
 |---|---|---|
@@ -56,9 +56,11 @@ Each branch needs six statistics for each of two families:
 | Lower CI | `rate_annual_lower_ci` | `variable_mu_rate_annual_lower_ci` |
 | Upper CI | `rate_annual_upper_ci` | `variable_mu_rate_annual_upper_ci` |
 
-GL variables use the same names with `_gl` appended. Summation reads both
-families for each enabled branch, regardless of which families are selected for
-exports/plots. The converter stores non-GL values in GL variables for DARTs.
+GL variables use the same names with `_gl` appended. Summation reads only the
+families selected in `processing.families`. Set `families: [rate]` to aggregate
+inputs that lack variable-mu columns; all selected statistics must still exist
+in every input for the enabled branches. The converter stores non-GL values
+in GL variables for DARTs.
 
 ### 2. POI coordinate file
 
@@ -78,7 +80,7 @@ coordinate-only identifiers absent from the inputs do not create new curves.
 [config_v13.yaml](./config_v13.yaml) is the portable template with placeholder
 paths and three model entries for comparisons.
 [my_config_v13.yaml](./my_config_v13.yaml) is the current Leonardo configuration:
-one model named `PTHA`, GL-only processing, both families, 50-year exposure, and
+one model named `PTHA`, GL-only processing, the `rate` family, 50-year exposure, and
 both map-generation switches disabled. The batch launcher currently uses this
 local configuration. Do not run the template without first replacing its paths.
 
@@ -89,8 +91,9 @@ local configuration. Do not run the template without first replacing its paths.
 | `models` | Model labels mapped to NetCDF input directories. One entry is sufficient; three are needed for the fixed three-model comparisons. |
 | `poi_coordinates` | Coordinate/POI selection file described above. |
 | `output.directory` | Root directory for all generated products. |
-| `processing.families` | Export/plot families: `rate`, `variable_mu`, or both. `rate` is named `constant_mu` in XML filenames only. |
-| `processing.green_law.enabled` / `produce_gl` | **Keep both true:** XML is always generated and requires summed GL data. |
+| `output.prefix` | Optional `folder/name` (or `name`). Plots go to `<directory>/<folder>/` with file names starting `name_`; `summed_curves/` and the XML files stay in `<directory>`. |
+| `processing.families` | Summation/export/plot families: `rate`, `variable_mu`, or both (default). Use `[rate]` when variable-mu inputs are unavailable. `rate` is named `constant_mu` in XML filenames only. |
+| `processing.green_law.enabled` / `produce_gl` | **Keep both true:** XML is generated whenever summation runs (or with `--write-xml`) and requires summed GL data. |
 | `processing.green_law.produce_non_gl` | Enable non-GL summation and plots/maps as well; false for GL-only processing. |
 | `processing.expected_pois` | Expected coordinate row count; mismatch produces a warning, not a filter or failure. |
 | `hazard.exposure_period_years` | Exposure for XML PoEs, plotted hazard curves and PoE maps; normally 50. |
@@ -127,13 +130,13 @@ python3 GTMplots_v13.py --config my_config_v13.yaml --skip-curves --skip-maps
 
 # Reuse summed NetCDF files and regenerate only XML:
 python3 GTMplots_v13.py --config my_config_v13.yaml \
-    --skip-summation --skip-curves --skip-maps
+    --skip-summation --write-xml --skip-curves --skip-maps
 
 # Reuse sums and write XML plus optional NEAM CSV tables, without plots:
 python3 GTMplots_v13.py --config my_config_v13.yaml \
-    --skip-summation --skip-curves --skip-maps --write-csv
+    --skip-summation --write-xml --skip-curves --skip-maps --write-csv
 
-# Reuse sums; write XML and run the enabled map products, without curve plots:
+# Reuse sums; run the enabled map products only (XML untouched), without curve plots:
 python3 GTMplots_v13.py --config my_config_v13.yaml --skip-summation --skip-curves
 
 # Sum, export XML, plot curves, and run enabled map products:
@@ -141,11 +144,12 @@ python3 GTMplots_v13.py --config my_config_v13.yaml
 ```
 
 `--skip-sum` is an alias for `--skip-summation`. Existing sums must contain the
-required branches and POIs; changing the input files, POI selection or enabled
-summation branches generally requires rerunning summation.
+required families, branches and POIs; changing the input files, POI selection,
+selected families or enabled summation branches generally requires rerunning summation.
 
-**XML is regenerated on every run**, including runs with `--skip-summation`.
-There is no XML-skip flag. CSV export is off unless `--write-csv` is supplied.
+**XML is written only when summation runs**, or when `--write-xml` is given
+explicitly. Runs with `--skip-summation` (plot-only runs) leave the XML files
+untouched. CSV export is off unless `--write-csv` is supplied.
 Skipping maps is separate from disabling map products in YAML: with both map
 switches false, the map stage still calculates metrics but writes no map images.
 For actual map images, enable the relevant YAML switch and omit `--skip-maps`.
@@ -161,18 +165,18 @@ mkdir -p logs
 # Current workflow: sum and export XML, without plots:
 sbatch --export=ALL,MODE=SUM_ONLY GTMplots_v13.slurm
 
-# Reuse sums, regenerate XML, and run enabled maps; no curve plots:
+# Reuse sums and run enabled maps; no curve plots, XML untouched:
 sbatch --export=ALL,MODE=MAPS_ONLY GTMplots_v13.slurm
 ```
 
 | Batch `MODE` | Summation | XML | Curves | Maps |
 |---|---|---|---|---|
 | `SUM_ONLY` (default) | Yes | Yes | No | No |
-| `MAPS_ONLY` | Reuse sums | Yes | No | If enabled in YAML |
-| `PLOT_ONLY` | Reuse sums | Yes | Yes | If enabled in YAML |
+| `MAPS_ONLY` | Reuse sums | No | No | If enabled in YAML |
+| `PLOT_ONLY` | Reuse sums | No | Yes | If enabled in YAML |
 | `SUM_AND_PLOT` | Yes | Yes | Yes | If enabled in YAML |
 
-The launcher does not currently expose `--write-csv` or an XML-only reuse mode;
+The launcher does not currently expose `--write-csv`, `--write-xml` or an XML-only reuse mode;
 use the corresponding direct command within a batch job/allocation, or adapt
 its command list. `CONFIG` is assigned inside the launcher, so edit that
 assignment to choose another YAML file. Logs go to `logs/GTMplots_v13_<jobid>.out`
@@ -190,8 +194,9 @@ overwritten; unrelated or obsolete files are not automatically removed.
 `summed_curves/<model>_summed_hazard_curves.nc`: one NetCDF per model, with:
 
 - `poi`, original `mih_thresholds` (metres), and `n_subductions_used` per POI.
-- Summed annual exceedance-rate arrays for the enabled branches: 12 GL variables
-  for GL-only runs, or 24 variables for GL plus non-GL runs.
+- Summed annual exceedance-rate arrays for the selected families and enabled
+  branches: six variables per family per branch (six for rate-only GL runs,
+  or 24 for both families with GL plus non-GL).
 - Model, source-directory and subduction-list metadata.
 
 Rates are added across zones separately for each statistic at each threshold.
@@ -203,12 +208,15 @@ Percentile and CI columns are summed assuming **comonotonic source-zone
 uncertainty**, not independently sampled uncertainty. These files contain annual
 rates on the original MIH grid, not the inverted values used by XML.
 
-### XML exports (always generated, GL only)
+### XML exports (generated with summation or `--write-xml`, GL only)
 
 ```text
-xml_output/<model>/GTHM26-constant_mu-mean.xml
-xml_output/<model>/GTHM26-variable_mu-mean.xml
+<directory>/GTHM26-constant_mu-mean.xml
+<directory>/GTHM26-variable_mu-mean.xml
 ```
+
+With more than one model in `models:`, the file names are prefixed by `<model>_`
+to avoid overwriting.
 
 Each selected family has six files: `mean`, `median`, `p16`, `p84`, `CI25`
 (lower CI) and `CI975` (upper CI), giving **12 files per model** when both families
@@ -244,6 +252,13 @@ the fourth coordinate column or is `NaN` when absent. Unresolved heights are
 `NaN`. Export can be slow (~15 minutes per family in previous full-size runs).
 
 ### Optional curves and maps
+
+Paths below are relative to `<output.directory>/<folder>/`, where `<folder>` is
+the folder part of `output.prefix` (empty by default, i.e. `output.directory`
+itself). If `output.prefix` is `folder/name` (or just `name`), every file name
+below also starts with `name_`, e.g. `americas/americas_PTHA_PoE_50yr_1m.png`.
+This lets you make several plot sets from the same `summed_curves/` without
+overwriting each other; `summed_curves/` and the XML files are never prefixed.
 
 - `curves/{gl,non_gl}/<family>/<model>/*.png`: one hazard-curve plot per POI with
   enough plottable values, showing PoE versus MIH and a return-period axis.
