@@ -29,4 +29,4 @@ Workflow
    - Davies_FAUS vs Davies_VAUS vs Davies_HS.
    - Non-GL and GL are always kept separate.
    - Three model panels use a common color scale for each metric.
-### See Valentina's version with netcdf and optmization 07-10-2026
+### See Valentina's version with netcdf and optmization 13.11.2026, branch use-netcdf-input
