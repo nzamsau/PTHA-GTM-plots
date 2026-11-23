@@ -94,7 +94,7 @@ local configuration. Do not run the template without first replacing its paths.
 | `output.prefix` | Optional `folder/name` (or `name`). Plots go to `<directory>/<folder>/` with file names starting `name_`; `summed_curves/` and the XML files stay in `<directory>`. |
 | `processing.families` | Summation/export/plot families: `rate`, `variable_mu`, or both (default). Use `[rate]` when variable-mu inputs are unavailable. `rate` is named `constant_mu` in XML filenames only. |
 | `processing.green_law.enabled` / `produce_gl` | **Keep both true:** XML is generated whenever summation runs (or with `--write-xml`) and requires summed GL data. |
-| `processing.green_law.produce_non_gl` | Enable non-GL summation and plots/maps as well; false for GL-only processing. |
+| `processing.green_law.produce_non_gl` | Enable non-GL summation and plots/maps as well; false for GL-only processing. With one branch enabled, summation discovers zones from that branch's files only. |
 | `processing.expected_pois` | Expected coordinate row count; mismatch produces a warning, not a filter or failure. |
 | `hazard.exposure_period_years` | Exposure for XML PoEs, plotted hazard curves and PoE maps; normally 50. |
 | `hazard.thresholds_m` | MIH thresholds for mean PoE maps. Must be nonempty even when maps are skipped. |

@@ -261,18 +261,46 @@ _NOGL_COLUMNS = [c for c in VALUE_COLUMNS if not c.endswith(GL_SUFFIX)]
 _GL_COLUMNS = [c for c in VALUE_COLUMNS if c.endswith(GL_SUFFIX)]
 
 
-def find_subduction_files(model_dir: Path) -> list[tuple[str, Path, Path]]:
-    """(subduction, nogl file, gl file) for each hazard_curves_<subduction>_nogl.nc in model_dir."""
-    found = []
-    for nogl in sorted(model_dir.glob(f"{NC_PREFIX}*_nogl.nc")):
-        name = nogl.name[len(NC_PREFIX):-len("_nogl.nc")]
-        gl = nogl.with_name(f"{NC_PREFIX}{name}_gl.nc")
-        if not gl.exists():
-            raise FileNotFoundError(f"Missing GL file for subduction '{name}': {gl}")
-        found.append((name, nogl, gl))
-    if not found:
-        raise FileNotFoundError(f"No {NC_PREFIX}*_nogl.nc files found in {model_dir}")
-    return found
+def find_subduction_files(
+    model_dir: Path, use_nogl: bool = True, use_gl: bool = True,
+) -> list[tuple[str, Path | None, Path | None]]:
+    """Find files for the enabled branches, keyed by their subduction zone."""
+    if not (use_nogl or use_gl):
+        raise ValueError("At least one hazard branch must be enabled")
+
+    suffixes = []
+    if use_nogl:
+        suffixes.append("_nogl.nc")
+    if use_gl:
+        suffixes.append("_gl.nc")
+
+    files_by_branch = []
+    for suffix in suffixes:
+        files_by_branch.append({
+            path.name[len(NC_PREFIX):-len(suffix)]: path
+            for path in sorted(model_dir.glob(f"{NC_PREFIX}*{suffix}"))
+        })
+
+    if not any(files_by_branch):
+        searched = ", ".join(f"{NC_PREFIX}*{suffix}" for suffix in suffixes)
+        raise FileNotFoundError(f"No enabled-branch hazard files matching {searched} found in {model_dir}")
+    if len(files_by_branch) == 2 and files_by_branch[0].keys() != files_by_branch[1].keys():
+        nogl_only = sorted(files_by_branch[0].keys() - files_by_branch[1].keys())
+        gl_only = sorted(files_by_branch[1].keys() - files_by_branch[0].keys())
+        raise FileNotFoundError(
+            f"Non-GL and GL subduction files differ in {model_dir}; "
+            f"missing GL for {nogl_only}, missing non-GL for {gl_only}"
+        )
+
+    names = sorted(files_by_branch[0])
+    return [
+        (
+            name,
+            files_by_branch[0].get(name) if use_nogl else None,
+            files_by_branch[-1].get(name) if use_gl else None,
+        )
+        for name in names
+    ]
 
 
 def summed_path(output_dir: Path, model: str) -> Path:
@@ -291,7 +319,7 @@ def sum_model(model: str, model_dir: Path, output_dir: Path, allowed_pois=None,
         raise ValueError("Select at least one family for summation")
     nogl_columns = [column for family in families for column in family_columns(family, False).values()]
     gl_columns = [column for family in families for column in family_columns(family, True).values()]
-    subs = find_subduction_files(model_dir)
+    subs = find_subduction_files(model_dir, use_nogl=use_nogl, use_gl=use_gl)
     print(f"[SUM] {model}: {len(subs)} subductions: {', '.join(s[0] for s in subs)}")
     print(f"[SUM] {model}: branches: {'non-GL ' if use_nogl else ''}{'GL' if use_gl else ''}")
 
@@ -301,8 +329,8 @@ def sum_model(model: str, model_dir: Path, output_dir: Path, allowed_pois=None,
 
     for name, nogl, gl in subs:
         counted = False
-        for path, columns, wanted in ((nogl, nogl_columns, use_nogl), (gl, gl_columns, use_gl)):
-            if not wanted:
+        for path, columns in ((nogl, nogl_columns), (gl, gl_columns)):
+            if path is None:
                 continue
             with netCDF4.Dataset(path) as ds:
                 ds.set_auto_mask(False)

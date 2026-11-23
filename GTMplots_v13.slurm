@@ -5,11 +5,7 @@
 #SBATCH --time=03:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
-##SBATCH --mem=64G
-#SBATCH --account=GeoIn_CHIThA
-##SBATCH --partition=boost_usr_prod
-#SBATCH --partition=lrd_all_serial
-#SBATCH --qos=normal
+#SBATCH --partition=lnx-hpc
 #
 # Create logs/ BEFORE submitting (SLURM opens the log files # before this script runs):
 #     cd /PATH/TO/GTMplots_v13 && mkdir -p logs && sbatch GTMplots_v13.slurm
@@ -19,16 +15,14 @@
 # 
 set -euo pipefail
 # The Cineca spack setup does `echo ... > $(tty)`, which fails without a tty and would abort under set -e.
-set +eu
-source /leonardo_work/DTGEO_T1_2/VMg_runPTHA/env-ptha
-set -eu
+source /home/vmg/envforPTHA/.myenv/bin/activate
 
 # ----------------------------------------------------------------------
 # EDIT ONLY THESE PATHS / SETTINGS.
 # CONFIG must be an HPC copy of the YAML whose models / poi_coordinates /
 # output.directory point to cluster storage (not Dropbox).
 # ----------------------------------------------------------------------
-WORKDIR="/leonardo/home/userexternal/vmagni00/PTHA-GTM-plots"
+WORKDIR="/home/vmg/PTHA-GTM-plots"
 SCRIPT="GTMplots_v13.py"
 CONFIG="my_config_v13.yaml"
 
