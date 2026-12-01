@@ -2,6 +2,8 @@
 Scripts for aggregating data and plotting.
 GTMplots_v13.py -Vers 1.3.0 29-09-2026
 
+# See clen-branch for final version with netcdf and xml outputs
+
 Simplified tsunami hazard-curve summation, curve plotting and map plotting.
 
 Workflow
@@ -29,4 +31,3 @@ Workflow
    - Davies_FAUS vs Davies_VAUS vs Davies_HS.
    - Non-GL and GL are always kept separate.
    - Three model panels use a common color scale for each metric.
-### See Valentina's version with netcdf and optmization 13.11.2026, branch use-netcdf-input
